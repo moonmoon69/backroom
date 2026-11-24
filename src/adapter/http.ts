@@ -155,7 +155,8 @@ interface ServerConfigLike {
   }>;
   settings?: {
     defaultModelSelection?: ModelSelection | null;
-    providerInstances?: Record<string, { autoCompactWindow?: string | number }>;
+    /** The stored provider instances (T3's ProviderInstanceConfig): only those set apart from T3's defaults. */
+    providerInstances?: Record<string, { driver?: string; enabled?: boolean; autoCompactWindow?: string | number; [field: string]: unknown }>;
   };
 }
 
@@ -1173,6 +1174,19 @@ export class HttpT3Adapter implements T3Adapter {
       if (provider && managedInstall(provider)) await this.rpc("provider.install.start", { instanceId: input.instanceId }, 60_000);
       // T3 answers when the updater has finished (it queues behind another harness's update).
       else await this.rpc("server.updateProvider", { provider: input.driver, instanceId: input.instanceId }, 15 * 60_000);
+    } finally {
+      this.configCache = null;
+    }
+  }
+
+  async setProviderEnabled(input: { instanceId: string; enabled: boolean }): Promise<void> {
+    const config = await this.getServerConfig(0);
+    const stored = config.settings?.providerInstances?.[input.instanceId];
+    const driver = stored?.driver ?? config.providers?.find((candidate) => candidate.instanceId === input.instanceId)?.driver;
+    if (!driver) throw new T3CommandRejected(`T3 has no provider ${input.instanceId}`, 404, null);
+    try {
+      // An empty patch keeps the call to providers:manage. The upsert replaces the stored instance whole.
+      await this.rpc("server.updateSettings", { patch: {}, providerInstanceMutation: { operation: "upsert", instanceId: input.instanceId, instance: { ...stored, driver, enabled: input.enabled } } });
     } finally {
       this.configCache = null;
     }

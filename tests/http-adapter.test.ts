@@ -680,7 +680,8 @@ test("pairing URL parsing and the RFC 8693 token exchange request", async () => 
 });
 
 test("Backroom asks T3 for exactly the scopes its calls need, and nothing broader", () => {
-  // T3's RPC_REQUIRED_SCOPES (0.1.10): server.updateProvider and provider.install.start providers:manage,
+  // T3's RPC_REQUIRED_SCOPES (0.1.10): server.updateProvider, provider.install.start and server.updateSettings with
+  // an empty patch providers:manage,
   // server.updateServer environment:maintain, server.getUsageSummary diagnostics:read, filesystem.browse
   // filesystem:read; every other call Backroom makes (provider.install.subscribe included) needs orchestration:read or
   // orchestration:operate.
@@ -698,7 +699,8 @@ test("a call T3 refuses for a permission Backroom's pairing lacks says, in one s
   const { Socket } = mockSocket({
     "server.updateServer": refusal("environment:maintain", "orchestration:operate"),
     "server.updateProvider": refusal("providers:manage", "orchestration:operate"),
-    "server.getConfig": () => ({ providers: [] }),
+    "server.updateSettings": refusal("providers:manage", "orchestration:operate"),
+    "server.getConfig": () => ({ providers: [{ instanceId: "grok", driver: "grok", enabled: false }] }),
     "filesystem.browse": refusal("filesystem:read", "orchestration:read"),
     "orchestration.dispatchCommand": () => {
       throw new Error("Run run:nope is not interruptible.");
@@ -713,9 +715,43 @@ test("a call T3 refuses for a permission Backroom's pairing lacks says, in one s
   assert.equal(refused.scope, "environment:maintain");
   assert.equal(refused.message, sentence);
   await assert.rejects(adapter.updateHarness({ instanceId: "claudeAgent", driver: "claudeAgent" }), (error: unknown) => error instanceof T3ScopeMissing && error.message === missingScopeMessage("providers:manage"));
+  await assert.rejects(adapter.setProviderEnabled({ instanceId: "grok", enabled: true }), (error: unknown) => error instanceof T3ScopeMissing && error.scope === "providers:manage");
   await assert.rejects(adapter.browseFolders("/home/"), (error: unknown) => error instanceof T3ScopeMissing && error.scope === "filesystem:read");
   // Any other refusal is passed on as T3 gave it.
   await assert.rejects(adapter.interruptRun({ commandId: "c", threadId: "t", runId: "run:nope" }), (error: unknown) => error instanceof T3CommandRejected && !(error instanceof T3ScopeMissing));
+  adapter.close();
+});
+
+test("a provider is turned on and off by upserting its instance, and the rest of a stored instance survives both", async () => {
+  // T3 0.1.12 as the scratch T3 answered: the upsert replaces the stored instance whole, and getConfig shows the change.
+  const stored: Record<string, Record<string, unknown>> = {
+    cursor: { driver: "cursor", enabled: true, displayName: "Cursor (work)", accentColor: "#123456", environment: [{ name: "CURSOR_HOME", value: "/srv/cursor" }], config: { binaryPath: "/opt/cursor-agent" } },
+  };
+  const providers = () => ["claudeAgent", "cursor"].map((instanceId) => ({ instanceId, driver: instanceId, enabled: stored[instanceId]?.enabled ?? instanceId === "claudeAgent" }));
+  const { fetchImpl } = mockFetch(base);
+  const { Socket, frames } = mockSocket({
+    "server.getConfig": () => ({ providers: providers(), settings: { providerInstances: structuredClone(stored) } }),
+    "server.updateSettings": (payload) => {
+      const mutation = payload.providerInstanceMutation;
+      stored[mutation.instanceId] = mutation.instance;
+      return { providerInstances: stored };
+    },
+  });
+  const adapter = new HttpT3Adapter({ baseUrl: "http://t3.local:3773", accessToken: "tok", fetchImpl, webSocketImpl: Socket });
+  const before = structuredClone(stored.cursor);
+  assert.equal((await adapter.listProviders()).find((p) => p.instanceId === "cursor")?.enabled, true, "read once, so the write must not go by the cache");
+
+  await adapter.setProviderEnabled({ instanceId: "cursor", enabled: false });
+  assert.deepEqual(frames.filter((f) => f.tag === "server.updateSettings").at(-1)?.payload, { patch: {}, providerInstanceMutation: { operation: "upsert", instanceId: "cursor", instance: { ...before, enabled: false } } });
+  assert.equal((await adapter.listProviders()).find((p) => p.instanceId === "cursor")?.enabled, false, "the cached config is dropped after the write");
+  await adapter.setProviderEnabled({ instanceId: "cursor", enabled: true });
+  assert.deepEqual(stored.cursor, before, "a disable then an enable leaves the stored instance as it was");
+
+  // A provider on T3's defaults has no stored instance: the upsert names its driver.
+  await adapter.setProviderEnabled({ instanceId: "claudeAgent", enabled: false });
+  assert.deepEqual(stored.claudeAgent, { driver: "claudeAgent", enabled: false });
+  await assert.rejects(adapter.setProviderEnabled({ instanceId: "nope", enabled: true }), (error: unknown) => error instanceof T3CommandRejected && /no provider nope/.test((error as Error).message));
+  assert.equal(frames.filter((f) => f.tag === "server.updateSettings").length, 3, "an unknown provider is not written");
   adapter.close();
 });
 

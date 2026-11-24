@@ -260,6 +260,18 @@ export function createHttpApp(stack: AppStack, config: Config, webDistDir: strin
     await stack.adapter.refreshProviders({ ...(instanceId ? { instanceId } : {}), ...(body.models === true ? { refreshModels: true } : {}) });
     return c.json(await stack.adapter.listProviders());
   });
+  // Turn a provider on or off in T3. Turned on, T3 checks it again with its models (it opens an agent session for that).
+  // Answers with the providers as T3 then has them.
+  app.post("/api/t3/providers/enabled", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { instanceId?: unknown; enabled?: unknown };
+    if (typeof body.instanceId !== "string" || !body.instanceId) throw new RoomError("missing_instance", "instanceId is required");
+    if (typeof body.enabled !== "boolean") throw new RoomError("missing_enabled", "enabled must be true or false");
+    const instanceId = body.instanceId;
+    if (!(await stack.adapter.listProviders()).some((provider) => provider.instanceId === instanceId)) throw new RoomError("not_found", `T3 has no provider ${instanceId}`, 404);
+    await stack.adapter.setProviderEnabled({ instanceId, enabled: body.enabled });
+    if (body.enabled) await stack.adapter.refreshProviders({ instanceId, refreshModels: true });
+    return c.json(await stack.adapter.listProviders());
+  });
   // Each open page says whether it is in view; Backroom holds T3's client lease for them (see T3Presence).
   app.post("/api/t3/presence", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { pageId?: unknown; visible?: unknown; focused?: unknown; interactedAt?: unknown; closed?: unknown };

@@ -30,12 +30,12 @@ The command prints only the scope and expiry, and names any permission the link 
 | Permission | What needs it |
 | --- | --- |
 | `orchestration:read`, `orchestration:operate` | reading projects and threads, sending messages, launching threads, adding projects |
-| `providers:manage` | a harness's **Update** |
+| `providers:manage` | a harness's **Update**, a provider's **Enable** and **Disable** |
 | `environment:maintain` | T3's **Update** |
 | `diagnostics:read` | today's usage in a member's usage card |
 | `filesystem:read` | the folder list in the New project dialog |
 
-It asks for nothing broader: not T3's settings, terminals, previews, source control, file writes, or the management of other clients.
+It asks for nothing broader: not T3's other settings, terminals, previews, source control, file writes, or the management of other clients.
 
 ### How the credential is kept
 
@@ -47,6 +47,10 @@ It asks for nothing broader: not T3's settings, terminals, previews, source cont
 ### When T3 refuses for a missing permission
 
 Backroom says so where it happened: on the row in **Updates**, in the folder list, or in the usage card. The message names the permission: "Backroom's pairing with T3 does not allow this (it lacks the "environment:maintain" permission): run `t3 pair` on T3's machine and paste the link it prints into the T3 panel …". On T3's machine Backroom fixes this itself at its next check, within the hour or at a restart. Elsewhere, pair again with a link from `t3 pair`. If pairing again does not help, T3 wants a permission Backroom does not ask for yet, and Backroom itself needs updating.
+
+### Turn a provider on or off
+
+The **T3** panel lists under **Providers** every provider T3 has, with its state, its sign-in and T3's message for it. A provider that is off reads **disabled**, and its models are not in the model picker. **Enable** turns it on in T3, which then checks it and its models; the card then shows what T3 says, such as ready, not installed or not signed in. **Disable** asks first: members running on that provider are held by T3 until it is on again. Backroom only switches a provider: installing its CLI and signing in to it happen on T3's machine.
 
 ### Verify (optional but recommended)
 

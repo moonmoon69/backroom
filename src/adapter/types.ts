@@ -863,6 +863,11 @@ export interface T3Adapter {
    */
   updateHarness(input: { instanceId: string; driver: string }): Promise<void>;
   /**
+   * Turn a provider on or off in T3 (server.updateSettings, an upsert of its provider instance). T3 replaces the stored
+   * instance whole, so the rest of it is sent back unchanged. T3 checks the provider again when it is turned on.
+   */
+  setProviderEnabled(input: { instanceId: string; enabled: boolean }): Promise<void>;
+  /**
    * Install an exact T3 version and hand over to it (server.updateServer). Resolves at the handover, just before T3
    * restarts; with `continueRunningThreads`, runs that are running carry on in the new process.
    */

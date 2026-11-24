@@ -172,6 +172,8 @@ export class FakeT3Adapter implements T3Adapter {
   /** Server updates asked for, in order. */
   readonly serverUpdates: Array<{ targetVersion: string; continueRunningThreads: boolean }> = [];
   readonly providerRefreshes: Array<{ instanceId?: string; refreshModels?: boolean }> = [];
+  /** Providers turned on or off (setProviderEnabled), over the listed defaults: Grok is off and not installed. */
+  readonly providerSwitches = new Map<string, boolean>();
   readonly activityReports: Array<ClientActivity | null> = [];
   private readonly options: Required<Omit<FakeAdapterOptions, "projectRoot">>;
   private readonly shellListeners = new Set<(change: T3ShellChange) => void>();
@@ -291,6 +293,14 @@ export class FakeT3Adapter implements T3Adapter {
     this.guard();
     this.providerRefreshes.push(input);
     for (const harness of this.versionState.harnesses) harness.checkedAt = new Date().toISOString();
+  }
+
+  async setProviderEnabled(input: { instanceId: string; enabled: boolean }): Promise<void> {
+    this.guard();
+    if (!(await this.listProviders()).some((provider) => provider.instanceId === input.instanceId)) throw new T3CommandRejected(`T3 has no provider ${input.instanceId}`, 404, null);
+    this.providerSwitches.set(input.instanceId, input.enabled);
+    const harness = this.versionState.harnesses.find((candidate) => candidate.instanceId === input.instanceId);
+    if (harness) harness.enabled = input.enabled;
   }
 
   async reportActivity(activity: ClientActivity | null): Promise<void> {
@@ -447,7 +457,13 @@ export class FakeT3Adapter implements T3Adapter {
       // Antigravity's windows as T3 reports them: two families, interleaved.
       { instanceId: "antigravity", driver: "antigravity", displayName: "Antigravity", enabled: true, installed: true, status: "ready", version: "1.0.0", authStatus: "authenticated", authLabel: "Google account", message: null, usageWindows: [{ id: "3p-5h", label: "Claude & GPT (shared) · 5-hour", usedPercent: 0, resetsAt: later(5 * 3600000) }, { id: "gemini-5h", label: "Gemini · 5-hour", usedPercent: 0, resetsAt: later(5 * 3600000) }, { id: "3p-weekly", label: "Claude & GPT (shared) · Weekly", usedPercent: 0, resetsAt: later(7 * 86400000) }, { id: "gemini-weekly", label: "Gemini · Weekly", usedPercent: 3, resetsAt: later(3 * 86400000) }], usageCheckedAt: new Date().toISOString(), reportsContextWindow: false, autoCompactWindow: null, slashCommands: [], skills: [] },
     ];
-    return this.skillsHome ? listed.map((provider) => this.withHomeSkills(provider, this.skillsHome!)) : listed;
+    listed.push({ instanceId: "grok", driver: "grok", displayName: "Grok", enabled: false, installed: false, status: "error", version: null, authStatus: "unknown", authLabel: null, message: "Grok CLI (`grok`) is not installed or not on PATH.", usageWindows: [], usageCheckedAt: null, reportsContextWindow: false, autoCompactWindow: null, slashCommands: [], skills: [] });
+    // T3 reports a provider that is off as disabled, with its own message, whatever its state when on.
+    const switched = listed.map((provider) => {
+      const enabled = this.providerSwitches.get(provider.instanceId) ?? provider.enabled;
+      return enabled ? { ...provider, enabled } : { ...provider, enabled, status: "disabled", message: `${provider.displayName} is disabled in T3 Code settings.` };
+    });
+    return this.skillsHome ? switched.map((provider) => this.withHomeSkills(provider, this.skillsHome!)) : switched;
   }
 
   /**

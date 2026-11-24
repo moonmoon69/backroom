@@ -1,4 +1,5 @@
-import { useProviders } from "../api.ts";
+import { useState } from "react";
+import { api, useProviders } from "../api.ts";
 import type { ProviderInfo, UsageWindow } from "../types.ts";
 import { usageRows } from "../usageFamilies.ts";
 import { meterTone, resetsIn, timeOf, usageReset } from "./deskFormat.ts";
@@ -58,9 +59,77 @@ export function ProviderLine({ provider }: { provider: ProviderInfo }) {
   );
 }
 
+/**
+ * One provider's card, with its switch: Enable at once (T3 then checks it with its models, which can take a while),
+ * Disable after a confirmation. `onAnswer` gets the providers as T3 has them after the write.
+ */
+function ProviderCard({ provider, onAnswer }: { provider: ProviderInfo; onAnswer: (providers: ProviderInfo[]) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const status = provider.enabled ? provider.status : "disabled";
+  const turn = async (enabled: boolean) => {
+    setConfirming(false);
+    setWorking(true);
+    setError(null);
+    try {
+      onAnswer(await api.setProviderEnabled(provider.instanceId, enabled));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setWorking(false);
+    }
+  };
+  return (
+    <li className={`provider-card${provider.enabled ? "" : " disabled"}`}>
+      <div className="provider-head">
+        <span className="provider-name">{provider.displayName}</span>
+        <span className={`pill pill-status status-${status}`}>{status}</span>
+        {provider.version ? <span className="mono dim">v{provider.version}</span> : null}
+        <span className="spacer" />
+        <span className="mono muted">{provider.instanceId}</span>
+        {!confirming ? (
+          <button type="button" className="small" disabled={working} onClick={() => (provider.enabled ? setConfirming(true) : void turn(true))}>
+            {provider.enabled ? "Disable" : "Enable"}
+          </button>
+        ) : null}
+      </div>
+      <div className="provider-meta">
+        <span className="mono">{provider.authLabel ?? provider.authStatus}</span>
+        {provider.message ? <span className="muted"> · {provider.message}</span> : null}
+      </div>
+      {provider.usageWindows.length > 0 ? (
+        <div className="provider-usage">
+          <UsageMeters provider={provider} />
+          {provider.usageCheckedAt ? <span className="muted mono checked-at">checked {timeOf(provider.usageCheckedAt)}</span> : null}
+        </div>
+      ) : null}
+      {working ? (
+        <div className="update-status">
+          <span className="spinner" aria-hidden="true" /> {provider.enabled ? `Turning ${provider.displayName} off…` : `Turning ${provider.displayName} on; T3 checks it and its models…`}
+        </div>
+      ) : null}
+      {confirming ? (
+        <div className="update-confirm" role="alert">
+          <span>Turn {provider.displayName} off in T3? Members running on it are held by T3 until it is on again, and its models leave the model picker.</span>
+          <span className="update-confirm-actions">
+            <button type="button" className="small ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+            <button type="button" className="small primary" onClick={() => void turn(false)}>
+              Disable {provider.displayName}
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {error ? <div className="update-status status-error">{error}</div> : null}
+    </li>
+  );
+}
+
 /** Full provider list for the connection dialog. Polls every 60s while mounted. */
 export function ProvidersSection() {
-  const { providers, error } = useProviders(true);
+  const { providers, error, setProviders } = useProviders(true);
   return (
     <section className="providers-section" aria-label="Providers">
       <h3 className="label">Providers</h3>
@@ -69,25 +138,7 @@ export function ProvidersSection() {
       {providers ? (
         <ul className="provider-list">
           {providers.map((provider) => (
-            <li key={provider.instanceId} className={`provider-card${provider.enabled ? "" : " disabled"}`}>
-              <div className="provider-head">
-                <span className="provider-name">{provider.displayName}</span>
-                <span className={`pill pill-status status-${provider.enabled ? provider.status : "disabled"}`}>{provider.enabled ? provider.status : "disabled"}</span>
-                {provider.version ? <span className="mono dim">v{provider.version}</span> : null}
-                <span className="spacer" />
-                <span className="mono muted">{provider.instanceId}</span>
-              </div>
-              <div className="provider-meta">
-                <span className="mono">{provider.authLabel ?? provider.authStatus}</span>
-                {provider.message ? <span className="muted"> · {provider.message}</span> : null}
-              </div>
-              {provider.usageWindows.length > 0 ? (
-                <div className="provider-usage">
-                  <UsageMeters provider={provider} />
-                  {provider.usageCheckedAt ? <span className="muted mono checked-at">checked {timeOf(provider.usageCheckedAt)}</span> : null}
-                </div>
-              ) : null}
-            </li>
+            <ProviderCard key={provider.instanceId} provider={provider} onAnswer={setProviders} />
           ))}
         </ul>
       ) : null}

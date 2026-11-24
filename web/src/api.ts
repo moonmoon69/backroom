@@ -148,6 +148,8 @@ export const api = {
   providers: (): Promise<ProviderInfo[]> => get("/api/t3/providers"),
   /** Ask T3 to check its providers again now (one, or all); with `models` it also looks for new models. */
   refreshProviders: (input: { instanceId?: string; models?: boolean } = {}): Promise<ProviderInfo[]> => post("/api/t3/providers/refresh", input),
+  /** Turn a provider on or off in T3; turned on, T3 checks it with its models. Answers with the providers as T3 then has them. */
+  setProviderEnabled: (instanceId: string, enabled: boolean): Promise<ProviderInfo[]> => post("/api/t3/providers/enabled", { instanceId, enabled }),
   /** This page's state, so Backroom can hold T3's client lease while someone is using it. */
   presence: (input: { pageId: string; visible: boolean; focused: boolean; interactedAt: number | null }): Promise<{ ok: true }> => post("/api/t3/presence", input),
   filePreview: (path: string, base: string | null): Promise<FilePreviewResponse> => get(`/api/file-preview?${new URLSearchParams({ path, ...(base ? { base } : {}) })}`),
@@ -200,8 +202,11 @@ export const api = {
 /** URL serving an attachment's bytes (immutable, cacheable). */
 export const attachmentUrl = (id: string): string => `/api/attachments/${encodeURIComponent(id)}`;
 
-/** Provider status/usage, polled every `intervalMs` while `enabled` (a model picker or the connection dialog is open). */
-export function useProviders(enabled: boolean, intervalMs = 60000): { providers: ProviderInfo[] | null; error: string | null } {
+/**
+ * Provider status/usage, polled every `intervalMs` while `enabled` (a model picker or the connection dialog is open).
+ * `setProviders` shows the list a write answered with until the next read.
+ */
+export function useProviders(enabled: boolean, intervalMs = 60000): { providers: ProviderInfo[] | null; error: string | null; setProviders: (providers: ProviderInfo[]) => void } {
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -227,7 +232,7 @@ export function useProviders(enabled: boolean, intervalMs = 60000): { providers:
       if (timer) clearTimeout(timer);
     };
   }, [enabled, intervalMs]);
-  return { providers, error };
+  return { providers, error, setProviders };
 }
 
 /**
