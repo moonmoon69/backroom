@@ -211,9 +211,9 @@ export function useProviders(enabled: boolean, intervalMs = 60000): { providers:
   const [providers, setShown] = useState<ProviderInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const order = useRef(new AnswerOrder()).current;
-  const setProviders = useRef((list: ProviderInfo[]) => {
+  const setProviders = (list: ProviderInfo[]) => {
     if (order.show(order.begin())) setShown(list);
-  }).current;
+  };
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
