@@ -111,7 +111,7 @@ function ProviderCard({ provider, onAnswer }: { provider: ProviderInfo; onAnswer
       ) : null}
       {confirming ? (
         <div className="update-confirm" role="alert">
-          <span>Turn {provider.displayName} off in T3? Members running on it are held by T3 until it is on again, and its models leave the model picker.</span>
+          <span>Turn {provider.displayName} off in T3? T3 holds the queue of each member on it until someone resumes it with Resume queue, and its models leave the model picker.</span>
           <span className="update-confirm-actions">
             <button type="button" className="small ghost" onClick={() => setConfirming(false)}>
               Cancel

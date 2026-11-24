@@ -726,8 +726,11 @@ test("a provider is turned on and off by upserting its instance, and the rest of
   // T3 0.1.12 as the scratch T3 answered: the upsert replaces the stored instance whole, and getConfig shows the change.
   const stored: Record<string, Record<string, unknown>> = {
     cursor: { driver: "cursor", enabled: true, displayName: "Cursor (work)", accentColor: "#123456", environment: [{ name: "CURSOR_HOME", value: "/srv/cursor" }], config: { binaryPath: "/opt/cursor-agent" } },
+    // Stored, but a driver this T3 no longer lists.
+    retired: { driver: "retired", enabled: false },
   };
-  const providers = () => ["claudeAgent", "cursor"].map((instanceId) => ({ instanceId, driver: instanceId, enabled: stored[instanceId]?.enabled ?? instanceId === "claudeAgent" }));
+  const listed = ["claudeAgent", "cursor"];
+  const providers = () => listed.map((instanceId) => ({ instanceId, driver: instanceId, enabled: stored[instanceId]?.enabled ?? instanceId === "claudeAgent" }));
   const { fetchImpl } = mockFetch(base);
   const { Socket, frames } = mockSocket({
     "server.getConfig": () => ({ providers: providers(), settings: { providerInstances: structuredClone(stored) } }),
@@ -738,8 +741,11 @@ test("a provider is turned on and off by upserting its instance, and the rest of
     },
   });
   const adapter = new HttpT3Adapter({ baseUrl: "http://t3.local:3773", accessToken: "tok", fetchImpl, webSocketImpl: Socket });
-  const before = structuredClone(stored.cursor);
   assert.equal((await adapter.listProviders()).find((p) => p.instanceId === "cursor")?.enabled, true, "read once, so the write must not go by the cache");
+  // Changed in T3 after that read: a write from the cached read would send the old colour back.
+  stored.cursor!.accentColor = "#654321";
+  listed.push("grok");
+  const before = structuredClone(stored.cursor);
 
   await adapter.setProviderEnabled({ instanceId: "cursor", enabled: false });
   assert.deepEqual(frames.filter((f) => f.tag === "server.updateSettings").at(-1)?.payload, { patch: {}, providerInstanceMutation: { operation: "upsert", instanceId: "cursor", instance: { ...before, enabled: false } } });
@@ -750,8 +756,14 @@ test("a provider is turned on and off by upserting its instance, and the rest of
   // A provider on T3's defaults has no stored instance: the upsert names its driver.
   await adapter.setProviderEnabled({ instanceId: "claudeAgent", enabled: false });
   assert.deepEqual(stored.claudeAgent, { driver: "claudeAgent", enabled: false });
-  await assert.rejects(adapter.setProviderEnabled({ instanceId: "nope", enabled: true }), (error: unknown) => error instanceof T3CommandRejected && /no provider nope/.test((error as Error).message));
-  assert.equal(frames.filter((f) => f.tag === "server.updateSettings").length, 3, "an unknown provider is not written");
+  // Membership is T3's listed providers in a fresh read: one listed since the cached read is written, one only stored is not.
+  await adapter.setProviderEnabled({ instanceId: "grok", enabled: true });
+  assert.deepEqual(stored.grok, { driver: "grok", enabled: true });
+  for (const instanceId of ["nope", "retired"]) {
+    await assert.rejects(adapter.setProviderEnabled({ instanceId, enabled: true }), (error: unknown) => error instanceof T3CommandRejected && error.status === 404 && (error as Error).message === `T3 has no provider ${instanceId}`);
+  }
+  assert.deepEqual(stored.retired, { driver: "retired", enabled: false });
+  assert.equal(frames.filter((f) => f.tag === "server.updateSettings").length, 4, "a provider T3 does not list is not written");
   adapter.close();
 });
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { missingScopeMessage } from "../src/adapter/auth.ts";
 import { T3ScopeMissing, type T3ProviderInfo } from "../src/adapter/types.ts";
+import { AnswerOrder } from "../web/src/answerOrder.ts";
 import { loadConfig } from "../src/config.ts";
 import { createHttpApp } from "../src/server/http.ts";
 import { createTestStack } from "./helpers.ts";
@@ -47,6 +48,7 @@ test("the route refuses a request without a provider or a state, and a provider 
     return [answer.status, ((await answer.json()) as { error: string }).error];
   };
   assert.deepEqual(await refusal({ enabled: true }), [400, "missing_instance"]);
+  assert.deepEqual(await refusal(null), [400, "missing_instance"]);
   assert.deepEqual(await refusal({ instanceId: "grok" }), [400, "missing_enabled"]);
   assert.deepEqual(await refusal({ instanceId: "grok", enabled: "yes" }), [400, "missing_enabled"]);
   assert.deepEqual(await refusal({ instanceId: "nope", enabled: true }), [404, "not_found"]);
@@ -63,4 +65,25 @@ test("a switch T3 refuses for a permission Backroom's pairing lacks shows the se
   assert.equal(answer.status, 403);
   assert.deepEqual(await answer.json(), { error: "t3_scope_missing", message: missingScopeMessage("providers:manage") });
   assert.deepEqual(stack.fake.providerRefreshes, [], "nothing is checked after a refusal");
+});
+
+test("which providers exist is the adapter's to say: the route checks no list of its own", async (t) => {
+  const { stack, post } = await setup(t);
+  // The route's lists are all from before T3 listed Grok; the adapter's fresh read has it and writes.
+  const stale = (await stack.fake.listProviders()).filter((provider) => provider.instanceId !== "grok");
+  stack.fake.listProviders = async () => stale;
+  const written: Array<{ instanceId: string; enabled: boolean }> = [];
+  stack.fake.setProviderEnabled = async (input) => void written.push(input);
+  assert.equal((await post({ instanceId: "grok", enabled: true })).status, 200);
+  assert.deepEqual(written, [{ instanceId: "grok", enabled: true }]);
+});
+
+test("a poll that began before a write's answer was shown is dropped; one begun after it is shown", () => {
+  const order = new AnswerOrder();
+  const poll = order.begin();
+  assert.equal(order.show(order.begin()), true, "the write's answer");
+  assert.equal(order.show(poll), false, "the older poll would put the state before the write back");
+  const next = order.begin();
+  assert.equal(order.show(next), true);
+  assert.equal(order.show(order.begin()), true, "answers in order are all shown");
 });

@@ -263,12 +263,14 @@ export function createHttpApp(stack: AppStack, config: Config, webDistDir: strin
   // Turn a provider on or off in T3. Turned on, T3 checks it again with its models (it opens an agent session for that).
   // Answers with the providers as T3 then has them.
   app.post("/api/t3/providers/enabled", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { instanceId?: unknown; enabled?: unknown };
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as { instanceId?: unknown; enabled?: unknown };
     if (typeof body.instanceId !== "string" || !body.instanceId) throw new RoomError("missing_instance", "instanceId is required");
     if (typeof body.enabled !== "boolean") throw new RoomError("missing_enabled", "enabled must be true or false");
     const instanceId = body.instanceId;
-    if (!(await stack.adapter.listProviders()).some((provider) => provider.instanceId === instanceId)) throw new RoomError("not_found", `T3 has no provider ${instanceId}`, 404);
-    await stack.adapter.setProviderEnabled({ instanceId, enabled: body.enabled });
+    // The adapter decides which providers T3 has, from its own fresh read.
+    await stack.adapter.setProviderEnabled({ instanceId, enabled: body.enabled }).catch((error: unknown) => {
+      throw error instanceof T3CommandRejected && error.status === 404 ? new RoomError("not_found", error.message, 404) : error;
+    });
     if (body.enabled) await stack.adapter.refreshProviders({ instanceId, refreshModels: true });
     return c.json(await stack.adapter.listProviders());
   });

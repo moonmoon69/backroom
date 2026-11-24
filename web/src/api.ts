@@ -1,5 +1,6 @@
 /** Typed fetch helpers for the Backroom HTTP API plus the page's stream of changes. */
 import { useEffect, useRef, useState } from "react";
+import { AnswerOrder } from "./answerOrder.ts";
 import { DetailLoader, FALLBACK_MS, PagePush, PageStream, withPush, type EventSourceLike, type LoaderTimers, type PageStreamDeps, type PageStreamHandlers } from "./pageStream.ts";
 import type {
   AgentsFileDiff,
@@ -204,20 +205,25 @@ export const attachmentUrl = (id: string): string => `/api/attachments/${encodeU
 
 /**
  * Provider status/usage, polled every `intervalMs` while `enabled` (a model picker or the connection dialog is open).
- * `setProviders` shows the list a write answered with until the next read.
+ * `setProviders` shows the list a write answered with; a poll that began before it is dropped (AnswerOrder).
  */
 export function useProviders(enabled: boolean, intervalMs = 60000): { providers: ProviderInfo[] | null; error: string | null; setProviders: (providers: ProviderInfo[]) => void } {
-  const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
+  const [providers, setShown] = useState<ProviderInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const order = useRef(new AnswerOrder()).current;
+  const setProviders = useRef((list: ProviderInfo[]) => {
+    if (order.show(order.begin())) setShown(list);
+  }).current;
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const tick = async () => {
       try {
+        const ticket = order.begin();
         const list = await api.providers();
-        if (!cancelled) {
-          setProviders(list);
+        if (!cancelled && order.show(ticket)) {
+          setShown(list);
           setError(null);
         }
       } catch (caught) {
@@ -231,7 +237,7 @@ export function useProviders(enabled: boolean, intervalMs = 60000): { providers:
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [enabled, intervalMs]);
+  }, [enabled, intervalMs, order]);
   return { providers, error, setProviders };
 }
 

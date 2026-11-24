@@ -1181,9 +1181,10 @@ export class HttpT3Adapter implements T3Adapter {
 
   async setProviderEnabled(input: { instanceId: string; enabled: boolean }): Promise<void> {
     const config = await this.getServerConfig(0);
+    const listed = config.providers?.find((candidate) => candidate.instanceId === input.instanceId);
+    if (!listed) throw new T3CommandRejected(`T3 has no provider ${input.instanceId}`, 404, null);
     const stored = config.settings?.providerInstances?.[input.instanceId];
-    const driver = stored?.driver ?? config.providers?.find((candidate) => candidate.instanceId === input.instanceId)?.driver;
-    if (!driver) throw new T3CommandRejected(`T3 has no provider ${input.instanceId}`, 404, null);
+    const driver = stored?.driver ?? listed.driver ?? input.instanceId;
     try {
       // An empty patch keeps the call to providers:manage. The upsert replaces the stored instance whole.
       await this.rpc("server.updateSettings", { patch: {}, providerInstanceMutation: { operation: "upsert", instanceId: input.instanceId, instance: { ...stored, driver, enabled: input.enabled } } });

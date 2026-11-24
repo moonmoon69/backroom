@@ -864,7 +864,8 @@ export interface T3Adapter {
   updateHarness(input: { instanceId: string; driver: string }): Promise<void>;
   /**
    * Turn a provider on or off in T3 (server.updateSettings, an upsert of its provider instance). T3 replaces the stored
-   * instance whole, so the rest of it is sent back unchanged. T3 checks the provider again when it is turned on.
+   * instance whole, so the rest of it is sent back unchanged. T3 checks the provider again when it is turned on. A
+   * provider T3 does not list in a fresh read is refused before any write (T3CommandRejected, status 404).
    */
   setProviderEnabled(input: { instanceId: string; enabled: boolean }): Promise<void>;
   /**
