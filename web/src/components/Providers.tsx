@@ -3,6 +3,7 @@ import { api, useProviders } from "../api.ts";
 import type { ProviderInfo, UsageWindow } from "../types.ts";
 import { usageRows } from "../usageFamilies.ts";
 import { meterTone, resetsIn, timeOf, usageReset } from "./deskFormat.ts";
+import { Dialog } from "./Dialog.tsx";
 
 /**
  * Tiny usage meter: "Weekly 61%" with the reset time as a tooltip. A reading from before the reset shows no share.
@@ -27,7 +28,7 @@ export function UsageMeter({ window, checkedAt, shown }: { window: UsageWindow; 
   );
 }
 
-/** A provider's meters, a family of windows on one row (usageFamilies.ts): the picker's header and the Providers section. */
+/** A provider's meters, a family of windows on one row (usageFamilies.ts): the picker's header and Settings → Providers. */
 export function UsageMeters({ provider }: { provider: ProviderInfo }) {
   return (
     <>
@@ -127,12 +128,11 @@ function ProviderCard({ provider, onAnswer }: { provider: ProviderInfo; onAnswer
   );
 }
 
-/** Full provider list for the connection dialog. Polls every 60s while mounted. */
-export function ProvidersSection() {
+/** Settings → Providers: every provider T3 has, each with its switch. Polls every 60s while open. */
+export function ProvidersDialog({ onClose }: { onClose: () => void }) {
   const { providers, error, setProviders } = useProviders(true);
   return (
-    <section className="providers-section" aria-label="Providers">
-      <h3 className="label">Providers</h3>
+    <Dialog title="Providers" onClose={onClose} wide>
       {error ? <p className="status-error">{error}</p> : null}
       {!providers && !error ? <p className="muted mono">loading providers…</p> : null}
       {providers ? (
@@ -142,6 +142,6 @@ export function ProvidersSection() {
           ))}
         </ul>
       ) : null}
-    </section>
+    </Dialog>
   );
 }

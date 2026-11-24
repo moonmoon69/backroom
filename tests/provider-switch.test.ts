@@ -1,4 +1,4 @@
-/** A provider turned on and off in T3 from the T3 panel's Providers list. */
+/** A provider turned on and off in T3 from Settings → Providers. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { missingScopeMessage } from "../src/adapter/auth.ts";

@@ -4,6 +4,7 @@ import type { ThemeChoice } from "../theme.ts";
 import type { StatusResponse, ThreadLifecycleChoice } from "../types.ts";
 import { AgentsFileDialog } from "./AgentsFile.tsx";
 import { SkillsDialog } from "./SkillsDialog.tsx";
+import { ProvidersDialog } from "./Providers.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { ConnectionChip } from "./StatusStrip.tsx";
 import { FolderIcon, GridIcon, PeopleIcon, BellIcon, CopyIcon, MonitorIcon, MoonIcon, PixelIcon, SettingsIcon, StarIcon, SunIcon } from "./icons.tsx";
@@ -54,12 +55,13 @@ export function AppControls({
   );
 }
 
-/** The Consigliere, notifications on this device, the keyboard log, the theme, and the look. */
+/** The Consigliere, the agents file, skills, T3's providers, notifications on this device, the keyboard log, the theme, and the look. */
 function SettingsMenu({ theme, onTheme }: { theme: ThemeChoice; onTheme: (choice: ThemeChoice) => void }) {
   const [open, setOpen] = useState(false);
   const [consigliereOpen, setConsigliereOpen] = useState(false);
   const [agentsFileOpen, setAgentsFileOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [providersOpen, setProvidersOpen] = useState(false);
   const { presets } = usePresets();
   const consigliereSetting = useConsigliereSetting();
   const consigliere = presets.find((p) => p.id === consigliereSetting) ?? null;
@@ -103,7 +105,7 @@ function SettingsMenu({ theme, onTheme }: { theme: ThemeChoice; onTheme: (choice
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Settings"
-        title="Settings: the Consigliere, the agents file, skills, notifications, theme and look"
+        title="Settings: the Consigliere, the agents file, skills, providers, notifications, theme and look"
         onClick={() => setOpen((v) => !v)}
         data-nav="ov"
         data-nav-key="head:settings"
@@ -148,6 +150,17 @@ function SettingsMenu({ theme, onTheme }: { theme: ThemeChoice; onTheme: (choice
               <StarIcon />
             </span>
             Skills…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            title="Every provider T3 has, with its state, sign-in and plan usage; Enable and Disable turn one on or off in T3 (docs/operations.md, Turn a provider on or off)"
+            onClick={pick(() => setProvidersOpen(true))}
+          >
+            <span className="menu-icon" aria-hidden="true">
+              <GridIcon />
+            </span>
+            Providers…
           </button>
           {notificationsSupported ? (
             <button
@@ -234,6 +247,7 @@ function SettingsMenu({ theme, onTheme }: { theme: ThemeChoice; onTheme: (choice
       {consigliereOpen ? <ConsigliereDialog onClose={() => setConsigliereOpen(false)} /> : null}
       {agentsFileOpen ? <AgentsFileDialog onClose={() => setAgentsFileOpen(false)} /> : null}
       {skillsOpen ? <SkillsDialog onClose={() => setSkillsOpen(false)} /> : null}
+      {providersOpen ? <ProvidersDialog onClose={() => setProvidersOpen(false)} /> : null}
     </span>
   );
 }

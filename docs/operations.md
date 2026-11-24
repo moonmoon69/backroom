@@ -50,7 +50,7 @@ Backroom says so where it happened: on the row in **Updates**, in the folder lis
 
 ### Turn a provider on or off
 
-The **T3** panel lists under **Providers** every provider T3 has, with its state, its sign-in and T3's message for it. A provider that is off reads **disabled**, and its models are not in the model picker. **Enable** turns it on in T3, which then checks it and its models; the card then shows what T3 says, such as ready, not installed or not signed in. **Disable** asks first: T3 then holds the queue of each member on that provider (see [Usage limits and held queues](room.md#usage-limits-and-held-queues)). Backroom only switches a provider: installing its CLI and signing in to it happen on T3's machine.
+**Providers…** in the settings menu lists every provider T3 has, with its state, its sign-in, its plan usage and T3's message for it. A provider that is off reads **disabled**, and its models are not in the model picker. **Enable** turns it on in T3, which then checks it and its models; the card then shows what T3 says, such as ready, not installed or not signed in. **Disable** asks first: T3 then holds the queue of each member on that provider (see [Usage limits and held queues](room.md#usage-limits-and-held-queues)). Backroom only switches a provider: installing its CLI and signing in to it happen on T3's machine.
 
 ### Verify (optional but recommended)
 

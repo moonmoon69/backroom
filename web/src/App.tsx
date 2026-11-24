@@ -12,7 +12,6 @@ import { AppControls } from "./components/AppControls.tsx";
 import { MEMBER_ACCENT } from "./components/Monogram.tsx";
 import { ArchivedThreadView, ThreadView } from "./components/ThreadView.tsx";
 import { PresetsContext } from "./components/presets.tsx";
-import { ProvidersSection } from "./components/Providers.tsx";
 import { PairingPanel } from "./components/StatusStrip.tsx";
 import { feedOut, t3Banner } from "./t3Connection.ts";
 import { FilePreviewHost } from "./components/FilePreview.tsx";
@@ -699,7 +698,6 @@ export function App() {
   const connectionDialog = pairingOpen ? (
     <Dialog title="T3 connection" onClose={() => setPairingOpen(false)} wide>
       <PairingPanel status={status} onPaired={onPaired} embedded />
-      <ProvidersSection />
     </Dialog>
   ) : null;
 

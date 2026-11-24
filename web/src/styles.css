@@ -3892,17 +3892,7 @@ legend {
   color: var(--fg-muted);
 }
 
-/* ---- providers section (connection dialog) ---- */
-.providers-section {
-  margin-top: 14px;
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-}
-
-.providers-section h3 {
-  margin: 0 0 6px;
-}
-
+/* ---- providers (Settings → Providers) ---- */
 .provider-list {
   list-style: none;
   margin: 0;

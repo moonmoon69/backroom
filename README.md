@@ -191,7 +191,7 @@ In this tutorial we set up a headless Linux box that runs T3 Code and Backroom a
 
    Backroom needs nothing more from Tailscale. If you also want T3 Code's own app on your Mac or phone, `npx t3 pair --tailscale` publishes T3 on Tailscale Serve and prints a pairing link for it.
 
-9. On your Mac or phone, open `https://<box>.<tailnet>.ts.net:8443`. The overview opens, and the **T3** button in its header has a green dot. Click it: under **Providers** it lists each harness T3 has, with its state and sign-in, such as `Claude ready`. To install Backroom as an app on an iPhone, tap **Share** in Safari, then **Add to Home Screen**. On Android, choose **Install app** in Chrome's menu. The app opens full screen, which needs the HTTPS address.
+9. On your Mac or phone, open `https://<box>.<tailnet>.ts.net:8443`. The overview opens, and the **T3** button in its header has a green dot. **Providers…** in the settings menu beside it lists each harness T3 has, with its state and sign-in, such as `Claude ready`. To install Backroom as an app on an iPhone, tap **Share** in Safari, then **Add to Home Screen**. On Android, choose **Install app** in Chrome's menu. The app opens full screen, which needs the HTTPS address.
 
 10. Optional: give agents shared browsers on the box. Install Chrome or Chromium, and the virtual screen and its viewer:
 

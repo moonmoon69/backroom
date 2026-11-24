@@ -204,7 +204,7 @@ export const api = {
 export const attachmentUrl = (id: string): string => `/api/attachments/${encodeURIComponent(id)}`;
 
 /**
- * Provider status/usage, polled every `intervalMs` while `enabled` (a model picker or the connection dialog is open).
+ * Provider status/usage, polled every `intervalMs` while `enabled` (a model picker or Settings → Providers is open).
  * `setProviders` shows the list a write answered with; a poll that began before it is dropped (AnswerOrder).
  */
 export function useProviders(enabled: boolean, intervalMs = 60000): { providers: ProviderInfo[] | null; error: string | null; setProviders: (providers: ProviderInfo[]) => void } {
