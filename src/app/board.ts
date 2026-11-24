@@ -28,7 +28,7 @@ const PAST: Record<string, string> = { settle: "settled", archive: "archived", d
 export function threadOutcome(thread: RetiredThread | undefined): string {
   if (!thread) return "It had no T3 thread.";
   if (thread.result === "done") return `Its T3 thread was ${PAST[thread.action] ?? thread.action}, as the user's retire setting says.`;
-  if (thread.result === "failed") return `Its T3 thread stays as it was: T3 could not ${thread.action} it (${thread.detail ?? "failed"}).`;
+  if (thread.result === "failed") return `T3 could not ${thread.action} its thread (${thread.detail ?? "failed"}).`;
   if (thread.action === "keep") return "Its thread stays in T3.";
   return `Its thread stays in T3 (${thread.detail ?? "kept"}), although the retire setting says ${thread.action}.`;
 }

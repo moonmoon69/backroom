@@ -933,6 +933,46 @@ test("M2: a turn T3 starts on the old thread while the fresh member is made ends
   }
 });
 
+/**
+ * T3 as it is: a thread in a turn is not settled, archived or deleted. On `racing` threads the harness starts a turn of
+ * its own (its notice of a background job that ended) just ahead of the first action. Returns the actions T3 was sent.
+ */
+function refusesInATurn(h: Seats, racing: string[] = []): string[] {
+  const apply = h.fake.setThreadLifecycle.bind(h.fake);
+  const left = new Set(racing);
+  const sent: string[] = [];
+  h.fake.setThreadLifecycle = async (input) => {
+    sent.push(input.threadId);
+    if (left.delete(input.threadId)) h.fake.startExternalRun(input.threadId, "<task-notification>");
+    if (h.fake.liveRun(input.threadId)) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running. Stop it before settling.`);
+    await apply(input);
+  };
+  return sent;
+}
+
+/** Reads of one thread's shell that the test can hold: `hold()` keeps the next one back, with what it read, until released. */
+function heldReads(h: Seats, threadId: string): { hold(): () => void } {
+  const read = h.fake.getThreadShell.bind(h.fake);
+  let gate: Promise<void> | null = null;
+  h.fake.getThreadShell = async (id) => {
+    const shell = await read(id);
+    const held = id === threadId ? gate : null;
+    if (held) gate = null;
+    await held;
+    return shell;
+  };
+  return {
+    hold() {
+      let release = () => {};
+      gate = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    },
+  };
+}
+
+const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+type Removed = { thread?: { result: string; detail?: string } };
+
 test("a turn that starts on the old thread as its member leaves: T3 refuses the thread action, and it is sent again when that turn ends", async (t) => {
   const h = await Seats.create();
   const unhandled: unknown[] = [];
@@ -943,19 +983,7 @@ test("a turn that starts on the old thread as its member leaves: T3 refuses the 
     const seatW = h.seat("W");
     const [threadW, threadV] = [h.thread("W"), h.thread("V")];
     await h.run({ type: "consigliere.retireThread.set", thread: "settle" });
-    // T3 as it is: a thread in a turn is not settled or archived. The harness starts a turn of its own (its notice of a
-    // background job that ended) just ahead of the first action on each thread.
-    const apply = h.fake.setThreadLifecycle.bind(h.fake);
-    const raced = new Set<string>();
-    h.fake.setThreadLifecycle = async (input) => {
-      if (!raced.has(input.threadId)) h.fake.startExternalRun(input.threadId, "<task-notification>");
-      raced.add(input.threadId);
-      if (h.fake.liveRun(input.threadId)) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running. Stop it before settling.`);
-      await apply(input);
-    };
-    const settled = (threadId: string) => h.fake.thread(threadId).shell.settledAt ?? null;
-    const archived = (threadId: string) => h.fake.thread(threadId).shell.archivedAt ?? null;
-    const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+    refusesInATurn(h, [threadW, threadV]);
 
     // A reseat: the old seat leaves, its thread is refused the settle while the harness's turn runs.
     await h.run({ type: "participant.reseat", participantId: h.ids.W!, by: h.ids.C!, plan: null });
@@ -965,23 +993,124 @@ test("a turn that starts on the old thread as its member leaves: T3 refuses the 
     assert.equal(h.p.seats.get(seatW)!.status, "retired", "the handover went ahead");
     await soon();
     assert.ok(h.fake.liveRun(threadW), "the harness's turn runs on the old thread");
-    assert.equal(settled(threadW), null, "T3 refused the settle");
+    assert.equal(h.fake.thread(threadW).shell.settledAt ?? null, null, "T3 refused the settle");
     h.fake.completeRun(threadW, { text: "That failure is old and needs nothing." });
     await soon();
-    assert.ok(settled(threadW), "settled once the turn ended");
+    assert.ok(h.fake.thread(threadW).shell.settledAt, "settled once the turn ended");
 
     // A member removed by hand: the answer says the action follows, and a service that closes first sends nothing.
     await h.acknowledge();
-    const removed = (await h.run({ type: "participant.retire", participantId: h.ids.V!, thread: "archive" })) as { thread?: { result: string; detail?: string } };
+    const removed = (await h.run({ type: "participant.retire", participantId: h.ids.V!, thread: "archive" })) as Removed;
     assert.equal(removed.thread?.result, "failed");
-    assert.match(removed.thread?.detail ?? "", /is still running\. Stop it before settling\.; it is sent again when the thread's turn has ended$/);
+    assert.match(removed.thread?.detail ?? "", /is still running\. Stop it before settling\.; Backroom sends it again when that turn has ended$/);
     h.restart();
     h.fake.completeRun(threadV, { text: "Nothing to do." });
     await soon();
-    assert.equal(archived(threadV), null, "the wait does not outlive the service");
+    assert.equal(h.fake.thread(threadV).shell.archivedAt ?? null, null, "the wait does not outlive the service");
     assert.deepEqual(unhandled, []);
   } finally {
     h.close();
+  }
+});
+
+const settleOnRetire = async (h: Seats, alias: string) => (await h.run({ type: "participant.retire", participantId: h.ids[alias]!, thread: "settle" })) as Removed;
+
+test("a refused thread action whose turn has ended by the time Backroom reads the thread is sent again at once", async () => {
+  const h = await Seats.create();
+  try {
+    const threadW = h.thread("W");
+    let sent = 0;
+    const settle = h.fake.setThreadLifecycle.bind(h.fake);
+    h.fake.setThreadLifecycle = async (input) => {
+      sent += 1;
+      if (sent === 1) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running. Stop it before settling.`);
+      await settle(input);
+    };
+    assert.equal((await settleOnRetire(h, "W")).thread?.result, "done");
+    assert.ok(h.fake.thread(threadW).shell.settledAt);
+    assert.equal(sent, 2);
+  } finally {
+    h.close();
+  }
+});
+
+test("a read that found the thread free before another turn started does not send the refused action into that turn", async () => {
+  const h = await Seats.create();
+  try {
+    const threadV = h.thread("V");
+    const sent = refusesInATurn(h, [threadV]);
+    const reads = heldReads(h, threadV);
+    assert.equal((await settleOnRetire(h, "V")).thread?.result, "failed", "refused: its turn runs");
+    await soon();
+    const release = reads.hold();
+    h.fake.completeRun(threadV, { text: "Old news." });
+    await soon();
+    h.fake.startExternalRun(threadV, "<task-notification>");
+    await soon();
+    release();
+    await soon();
+    assert.equal(sent.length, 1, "nothing is sent while the newer turn runs");
+    h.fake.completeRun(threadV, { text: "Old news too." });
+    await soon();
+    assert.equal(sent.length, 2);
+    assert.ok(h.fake.thread(threadV).shell.settledAt, "settled when the newer turn ended");
+  } finally {
+    h.close();
+  }
+});
+
+test("a thread deleted in T3 while its refused action waits is sent nothing more", async () => {
+  const h = await Seats.create();
+  try {
+    const threadV = h.thread("V");
+    const sent = refusesInATurn(h, [threadV]);
+    assert.equal((await settleOnRetire(h, "V")).thread?.result, "failed", "refused: its turn runs");
+    // T3 still returns the thread, marked deleted, as the real adapter reports it.
+    const read = h.fake.getThreadShell.bind(h.fake);
+    h.fake.getThreadShell = async (id) => {
+      const shell = await read(id);
+      return shell && id === threadV ? { ...shell, deletedAt: new Date().toISOString() } : shell;
+    };
+    h.fake.completeRun(threadV, { text: "Old news." });
+    await soon();
+    assert.equal(sent.length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test("a service that closes while it reads a refused thread waits for nothing: it listens to T3 no more", async () => {
+  const h = await Seats.create();
+  try {
+    const threadV = h.thread("V");
+    refusesInATurn(h, [threadV]);
+    const reads = heldReads(h, threadV);
+    // The read after the refusal is the one held.
+    const refuse = h.fake.setThreadLifecycle;
+    let release = () => {};
+    h.fake.setThreadLifecycle = async (input) => {
+      release = reads.hold();
+      await refuse(input);
+    };
+    let listening = 0;
+    const listen = h.fake.onShellChange.bind(h.fake);
+    h.fake.onShellChange = (listener) => {
+      listening += 1;
+      const off = listen(listener);
+      return () => {
+        listening -= 1;
+        off();
+      };
+    };
+    const removed = h.run({ type: "participant.retire", participantId: h.ids.V!, thread: "settle" }).catch(() => null);
+    await soon();
+    h.s.close();
+    release();
+    await removed;
+    await soon();
+    assert.equal(listening, 0);
+  } finally {
+    rmSync(h.dir, { recursive: true, force: true });
   }
 });
 
