@@ -207,6 +207,7 @@ export function createStack(input: {
     close() {
       packs?.stop();
       changes.close();
+      seats.close();
       engine.close();
       engineStore.close();
       presence.stop();

@@ -73,6 +73,8 @@ export class EngineSeats {
   private readonly titlesAsked = new Map<string, string>();
   /** Reseats being advanced now, so two ticks never advance one at the same time. */
   private readonly advancing = new Set<string>();
+  /** The removers of the listeners that wait for a thread's turn to end (whenFree). */
+  private readonly waiting = new Set<() => void>();
 
   constructor(deps: EngineSeatsDeps) {
     this.deps = deps;
@@ -596,15 +598,65 @@ export class EngineSeats {
     writeEngineReseats(this.repos, roomId, remove ? others : [...others, record]);
   }
 
-  /** A retired member's T3 thread: kept, or settled, archived or deleted as chosen; a thread also seated in another room is kept. */
+  /**
+   * A retired member's T3 thread: kept, or settled, archived or deleted as chosen; a thread also seated in another room
+   * is kept. T3 refuses a thread in a turn, and a turn can start between the read that found the thread free and the
+   * action: the harness starts one itself when background work of the member ends, which is also what lets a waiting
+   * reseat go ahead. The action is then sent once more when the thread is free. The wait is in memory only: after a
+   * restart the thread stays as it is.
+   */
   private async threadAction(participant: Participant, binding: SessionBinding, action: ThreadLifecycleAction | "keep"): Promise<ThreadOutcome> {
-    if (action === "keep") return { threadId: binding.threadId, action, result: "kept" };
-    const elsewhere = this.repos.listActiveBindings().some((b) => b.threadId === binding.threadId && b.participantId !== participant.id && this.repos.getParticipant(b.participantId)?.roomId !== participant.roomId);
-    if (elsewhere) return { threadId: binding.threadId, action, result: "kept", detail: "also used in another room" };
-    // Within the same per-call limit as room deletion: T3 answering late, or not at all, holds nobody up.
-    const room = this.repos.getRoom(participant.roomId);
-    const { result, detail } = await this.deps.threadAction(`@${participant.alias} left room "${room?.title ?? participant.roomId}"`, { alias: participant.alias, threadId: binding.threadId }, action);
-    return { threadId: binding.threadId, action, result, ...(detail !== undefined ? { detail } : {}) };
+    const { threadId } = binding;
+    if (action === "keep") return { threadId, action, result: "kept" };
+    const send = async (): Promise<ThreadOutcome> => {
+      const elsewhere = this.repos.listActiveBindings().some((b) => b.threadId === threadId && b.participantId !== participant.id && this.repos.getParticipant(b.participantId)?.roomId !== participant.roomId);
+      if (elsewhere) return { threadId, action, result: "kept", detail: "also used in another room" };
+      // Within the same per-call limit as room deletion: T3 answering late, or not at all, holds nobody up.
+      const room = this.repos.getRoom(participant.roomId);
+      const { result, detail } = await this.deps.threadAction(`@${participant.alias} left room "${room?.title ?? participant.roomId}"`, { alias: participant.alias, threadId }, action);
+      return { threadId, action, result, ...(detail !== undefined ? { detail } : {}) };
+    };
+    const outcome = await send();
+    if (outcome.result !== "failed") return outcome;
+    const shell = await this.deps.adapter.getThreadShell(threadId).catch(() => null);
+    if (!shell || threadFree(shell)) return outcome;
+    this.whenFree(threadId, () => {
+      void send().then(
+        (again) => {
+          if (again.result === "failed") this.log("thread not handled after its turn ended", again);
+        },
+        (error: unknown) => this.log("thread not handled after its turn ended", { threadId, action, error: message(error) }),
+      );
+    });
+    return { ...outcome, detail: `${outcome.detail ?? "T3 refused it"}; it is sent again when the thread's turn has ended` };
+  }
+
+  /** Run `act` once, when T3 lists the thread free (threadFree); never, when T3 lists it no more. */
+  private whenFree(threadId: string, act: () => void): void {
+    let over = false;
+    const stop = (): void => {
+      over = true;
+      unlisten();
+      this.waiting.delete(stop);
+    };
+    const look = async (): Promise<void> => {
+      // T3 away: the next change to its shell asks again.
+      const shell = await this.deps.adapter.getThreadShell(threadId).catch(() => undefined);
+      if (over || shell === undefined || (shell && !threadFree(shell))) return;
+      stop();
+      if (shell) act();
+    };
+    const unlisten = this.deps.adapter.onShellChange((change) => {
+      if (!change.threadIds || change.threadIds.includes(threadId)) void look();
+    });
+    this.waiting.add(stop);
+    // The turn may have ended since the refusal.
+    void look();
+  }
+
+  /** The service closes: nothing waits for a thread any more. */
+  close(): void {
+    for (const stop of [...this.waiting]) stop();
   }
 
   private async shell(threadId: string): Promise<T3ThreadShell | null> {

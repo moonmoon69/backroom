@@ -933,6 +933,58 @@ test("M2: a turn T3 starts on the old thread while the fresh member is made ends
   }
 });
 
+test("a turn that starts on the old thread as its member leaves: T3 refuses the thread action, and it is sent again when that turn ends", async (t) => {
+  const h = await Seats.create();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+  try {
+    const seatW = h.seat("W");
+    const [threadW, threadV] = [h.thread("W"), h.thread("V")];
+    await h.run({ type: "consigliere.retireThread.set", thread: "settle" });
+    // T3 as it is: a thread in a turn is not settled or archived. The harness starts a turn of its own (its notice of a
+    // background job that ended) just ahead of the first action on each thread.
+    const apply = h.fake.setThreadLifecycle.bind(h.fake);
+    const raced = new Set<string>();
+    h.fake.setThreadLifecycle = async (input) => {
+      if (!raced.has(input.threadId)) h.fake.startExternalRun(input.threadId, "<task-notification>");
+      raced.add(input.threadId);
+      if (h.fake.liveRun(input.threadId)) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running. Stop it before settling.`);
+      await apply(input);
+    };
+    const settled = (threadId: string) => h.fake.thread(threadId).shell.settledAt ?? null;
+    const archived = (threadId: string) => h.fake.thread(threadId).shell.archivedAt ?? null;
+    const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    // A reseat: the old seat leaves, its thread is refused the settle while the harness's turn runs.
+    await h.run({ type: "participant.reseat", participantId: h.ids.W!, by: h.ids.C!, plan: null });
+    await h.tick();
+    h.complete("W", "CHECKPOINT: idle.");
+    await h.tick(2);
+    assert.equal(h.p.seats.get(seatW)!.status, "retired", "the handover went ahead");
+    await soon();
+    assert.ok(h.fake.liveRun(threadW), "the harness's turn runs on the old thread");
+    assert.equal(settled(threadW), null, "T3 refused the settle");
+    h.fake.completeRun(threadW, { text: "That failure is old and needs nothing." });
+    await soon();
+    assert.ok(settled(threadW), "settled once the turn ended");
+
+    // A member removed by hand: the answer says the action follows, and a service that closes first sends nothing.
+    await h.acknowledge();
+    const removed = (await h.run({ type: "participant.retire", participantId: h.ids.V!, thread: "archive" })) as { thread?: { result: string; detail?: string } };
+    assert.equal(removed.thread?.result, "failed");
+    assert.match(removed.thread?.detail ?? "", /is still running\. Stop it before settling\.; it is sent again when the thread's turn has ended$/);
+    h.restart();
+    h.fake.completeRun(threadV, { text: "Nothing to do." });
+    await soon();
+    assert.equal(archived(threadV), null, "the wait does not outlive the service");
+    assert.deepEqual(unhandled, []);
+  } finally {
+    h.close();
+  }
+});
+
 test("at start the Consigliere's mark follows the journal once the journal has named one, and the journal is not written", async () => {
   const h = await Seats.create();
   try {
