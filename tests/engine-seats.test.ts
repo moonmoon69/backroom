@@ -1059,6 +1059,41 @@ test("a read that found the thread free before another turn started does not sen
   }
 });
 
+test("a shell older than T3's refusal lists the thread free while turns still run: the action goes again after each turn until T3 takes it", async () => {
+  const h = await Seats.create();
+  try {
+    const threadV = h.thread("V");
+    const sent = refusesInATurn(h, [threadV]);
+    // The read after the first refusal still returns the thread as it was before the harness's turn started.
+    const before = (await h.fake.getThreadShell(threadV))!;
+    const read = h.fake.getThreadShell.bind(h.fake);
+    h.fake.getThreadShell = async (id) => {
+      if (id !== threadV || sent.length !== 1) return read(id);
+      h.fake.getThreadShell = read;
+      return before;
+    };
+    const removed = await settleOnRetire(h, "V");
+    assert.equal(removed.thread?.result, "failed");
+    assert.match(removed.thread?.detail ?? "", /Backroom sends it again when that turn has ended$/);
+    assert.equal(sent.length, 2, "sent at once on the listing that said free, and refused: the turn runs");
+    // A second job of the member ends as the first turn does: the harness starts its next turn at once.
+    h.fake.completeRun(threadV, { text: "That wait is old." });
+    h.fake.startExternalRun(threadV, "<task-notification>");
+    await soon();
+    assert.equal(h.fake.thread(threadV).shell.settledAt ?? null, null);
+    h.fake.completeRun(threadV, { text: "The last wait has ended too." });
+    await soon();
+    assert.ok(h.fake.thread(threadV).shell.settledAt, "settled once no turn runs");
+    const settledWith = sent.length;
+    h.fake.startExternalRun(threadV, "typed in T3 later");
+    h.fake.completeRun(threadV, { text: "Done." });
+    await soon();
+    assert.equal(sent.length, settledWith, "nothing is sent once T3 took the action");
+  } finally {
+    h.close();
+  }
+});
+
 test("a thread deleted in T3 while its refused action waits is sent nothing more", async () => {
   const h = await Seats.create();
   try {

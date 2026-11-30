@@ -73,7 +73,7 @@ export class EngineSeats {
   private readonly titlesAsked = new Map<string, string>();
   /** Reseats being advanced now, so two ticks never advance one at the same time. */
   private readonly advancing = new Set<string>();
-  /** The removers of the listeners that wait for a thread's turn to end (whenFree); none are added once closed. */
+  /** The removers of the listeners that wait for a thread to be free (sendWhenFree); none are added once closed. */
   private readonly waiting = new Set<() => void>();
   private closed = false;
 
@@ -602,10 +602,10 @@ export class EngineSeats {
   /**
    * A retired member's T3 thread: kept, or settled, archived or deleted as chosen; a thread also seated in another room
    * is kept. T3 refuses a thread in a turn, and a turn can start between the read that found the thread free and the
-   * action: the harness starts one itself when background work of the member ends, which is also what lets a waiting
-   * reseat go ahead. A refused action is sent once more when the thread is free: at once when it already is, else when
-   * its turn has ended, and the answer then says so. The wait is in memory only: after a restart the thread stays as
-   * it is.
+   * action: the harness starts one itself each time background work of the member ends, which is also what lets a
+   * waiting reseat go ahead. A refused action is sent again: at once when T3 lists the thread free, then each time the
+   * thread has changed and is free, until T3 takes it; the answer says when one is still to come. The wait is in memory
+   * only: after a restart the thread stays as it is.
    */
   private async threadAction(participant: Participant, binding: SessionBinding, action: ThreadLifecycleAction | "keep"): Promise<ThreadOutcome> {
     const { threadId } = binding;
@@ -618,39 +618,38 @@ export class EngineSeats {
       const { result, detail } = await this.deps.threadAction(`@${participant.alias} left room "${room?.title ?? participant.roomId}"`, { alias: participant.alias, threadId }, action);
       return { threadId, action, result, ...(detail !== undefined ? { detail } : {}) };
     };
-    const outcome = await send();
+    let outcome = await send();
     if (outcome.result !== "failed") return outcome;
-    const state = await this.threadIs(threadId);
-    if (state === "free") return send();
-    if (state !== "busy" || this.closed) return outcome;
-    this.whenFree(threadId, () => {
-      void send().then(
-        (again) => {
-          if (again.result === "failed") this.log("thread not handled after its turn ended", again);
-        },
-        (error: unknown) => this.log("thread not handled after its turn ended", { threadId, action, error: message(error) }),
-      );
-    });
+    const seen = await this.threadSeen(threadId);
+    // Listed free: the turn T3 refused for may have ended already.
+    if (seen?.state === "free") outcome = await send();
+    if (outcome.result !== "failed" || seen?.state === "gone" || this.closed) return outcome;
+    this.sendWhenFree(threadId, send, seen?.state === "free" ? seen.at : null);
     return { ...outcome, detail: `${outcome.detail ?? "T3 refused it"}; Backroom sends it again when that turn has ended` };
   }
 
-  /** A thread as T3 lists it now: in a turn or waiting on the user, free, or gone (deleted, or not listed). null: T3 did not say. */
-  private async threadIs(threadId: string): Promise<"busy" | "free" | "gone" | null> {
+  /**
+   * A thread as T3's shell lists it now: in a turn or waiting on the user, free, or gone (deleted, or not listed), and
+   * when it last changed. null: T3 did not say.
+   */
+  private async threadSeen(threadId: string): Promise<{ state: "busy" | "free" | "gone"; at: string | null } | null> {
     try {
       const shell = await this.deps.adapter.getThreadShell(threadId);
-      return !shell || shell.deletedAt ? "gone" : threadFree(shell) ? "free" : "busy";
+      if (!shell || shell.deletedAt) return { state: "gone", at: null };
+      return { state: threadFree(shell) ? "free" : "busy", at: shell.updatedAt };
     } catch {
       return null;
     }
   }
 
   /**
-   * Run `act` once, when T3 lists the thread free; never, when the thread is gone. One read at a time, and a read
-   * during which a change was heard is made again: it may be older than that change (a new turn's start, say).
-   * While T3 does not say, the next change to its shell asks again.
+   * Send a thread action T3 refused each time T3 lists the thread free, until T3 takes it or the thread is gone.
+   * `refusedAt` is the listing T3 refused last (the thread's last change in it): the shell can be older than T3's
+   * refusal, listing the thread free while a turn runs, so that same listing is not acted on again. One read at a time,
+   * and a read during which a change was heard is made again: it may be older than that change (a new turn's start, say).
    */
-  private whenFree(threadId: string, act: () => void): void {
-    let reading = false;
+  private sendWhenFree(threadId: string, send: () => Promise<ThreadOutcome>, refusedAt: string | null): void {
+    let looking = false;
     let heard = false;
     const stop = (): void => {
       unlisten();
@@ -658,17 +657,25 @@ export class EngineSeats {
     };
     const look = async (): Promise<void> => {
       heard = true;
-      if (reading) return;
-      reading = true;
-      let state: Awaited<ReturnType<EngineSeats["threadIs"]>> = null;
-      while (heard && this.waiting.has(stop)) {
-        heard = false;
-        state = await this.threadIs(threadId);
+      if (looking) return;
+      looking = true;
+      try {
+        while (heard && this.waiting.has(stop)) {
+          heard = false;
+          const seen = await this.threadSeen(threadId);
+          if (heard || !this.waiting.has(stop) || !seen || seen.state === "busy" || seen.at === refusedAt) continue;
+          if (seen.state === "gone") return stop();
+          const outcome = await send();
+          if (outcome.result !== "failed") return stop();
+          refusedAt = seen.at;
+          this.log("thread action refused again; it waits for the thread's next change", outcome);
+        }
+      } catch (error) {
+        stop();
+        this.log("thread not handled after its turn ended", { threadId, error: message(error) });
+      } finally {
+        looking = false;
       }
-      reading = false;
-      if (!this.waiting.has(stop) || state === null || state === "busy") return;
-      stop();
-      if (state === "free") act();
     };
     const unlisten = this.deps.adapter.onShellChange((change) => {
       if (!change.threadIds || change.threadIds.includes(threadId)) void look();
