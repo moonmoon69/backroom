@@ -625,7 +625,7 @@ export class EngineSeats {
     if (seen?.state === "free") outcome = await send();
     if (outcome.result !== "failed" || seen?.state === "gone" || this.closed) return outcome;
     this.sendWhenFree(threadId, send, seen?.state === "free" ? seen.at : null);
-    return { ...outcome, detail: `${outcome.detail ?? "T3 refused it"}; Backroom sends it again when that turn has ended` };
+    return { ...outcome, detail: `${outcome.detail ?? "T3 refused it"}; Backroom sends it again when the thread is free` };
   }
 
   /**

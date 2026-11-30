@@ -1002,7 +1002,7 @@ test("a turn that starts on the old thread as its member leaves: T3 refuses the 
     await h.acknowledge();
     const removed = (await h.run({ type: "participant.retire", participantId: h.ids.V!, thread: "archive" })) as Removed;
     assert.equal(removed.thread?.result, "failed");
-    assert.match(removed.thread?.detail ?? "", /is still running\. Stop it before settling\.; Backroom sends it again when that turn has ended$/);
+    assert.match(removed.thread?.detail ?? "", /is still running\. Stop it before settling\.; Backroom sends it again when the thread is free$/);
     h.restart();
     h.fake.completeRun(threadV, { text: "Nothing to do." });
     await soon();
@@ -1064,31 +1064,38 @@ test("a shell older than T3's refusal lists the thread free while turns still ru
   try {
     const threadV = h.thread("V");
     const sent = refusesInATurn(h, [threadV]);
-    // The read after the first refusal still returns the thread as it was before the harness's turn started.
+    // The shell keeps listing the thread as it was before the harness's turn started, until that turn's start comes in.
     const before = (await h.fake.getThreadShell(threadV))!;
+    let stale = true;
     const read = h.fake.getThreadShell.bind(h.fake);
-    h.fake.getThreadShell = async (id) => {
-      if (id !== threadV || sent.length !== 1) return read(id);
-      h.fake.getThreadShell = read;
-      return before;
+    h.fake.getThreadShell = async (id) => (stale && id === threadV ? before : read(id));
+    // A second job of the member ends as the first turn does: the harness's next turn starts just ahead of the third send.
+    const refuse = h.fake.setThreadLifecycle;
+    h.fake.setThreadLifecycle = async (input) => {
+      if (sent.length === 2) h.fake.startExternalRun(threadV, "<task-notification>");
+      await refuse(input);
     };
+
     const removed = await settleOnRetire(h, "V");
     assert.equal(removed.thread?.result, "failed");
-    assert.match(removed.thread?.detail ?? "", /Backroom sends it again when that turn has ended$/);
-    assert.equal(sent.length, 2, "sent at once on the listing that said free, and refused: the turn runs");
-    // A second job of the member ends as the first turn does: the harness starts its next turn at once.
-    h.fake.completeRun(threadV, { text: "That wait is old." });
-    h.fake.startExternalRun(threadV, "<task-notification>");
+    assert.match(removed.thread?.detail ?? "", /Backroom sends it again when the thread is free$/);
+    h.fake.background(h.thread("W"), ["a change elsewhere"]);
     await soon();
-    assert.equal(h.fake.thread(threadV).shell.settledAt ?? null, null);
+    assert.equal(sent.length, 2, "sent once more on the listing that said free, and not again on that same listing");
+
+    stale = false;
+    h.fake.completeRun(threadV, { text: "That wait is old." });
+    await soon();
+    assert.equal(sent.length, 3, "sent when the turn ended");
+    assert.equal(h.fake.thread(threadV).shell.settledAt ?? null, null, "refused: the next turn runs");
     h.fake.completeRun(threadV, { text: "The last wait has ended too." });
     await soon();
     assert.ok(h.fake.thread(threadV).shell.settledAt, "settled once no turn runs");
-    const settledWith = sent.length;
+    assert.equal(sent.length, 4);
     h.fake.startExternalRun(threadV, "typed in T3 later");
     h.fake.completeRun(threadV, { text: "Done." });
     await soon();
-    assert.equal(sent.length, settledWith, "nothing is sent once T3 took the action");
+    assert.equal(sent.length, 4, "nothing is sent once T3 took the action");
   } finally {
     h.close();
   }
