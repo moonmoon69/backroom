@@ -88,7 +88,8 @@ The Consigliere's (the user posts from the page):
   seat <saved crew name>          seats that saved crew member in this room.
   reseat <alias> ["<plan>"]       asks that member for a checkpoint, then a fresh seat takes over.
   retire <alias>                  that member leaves the room; refused while it has work open. A request of
-                                  Backroom's it has not answered (its briefing) goes with it.`;
+                                  Backroom's it has not answered (its briefing) goes with it. Unless its thread
+                                  is kept, what it left running in the background is stopped.`;
 
 /** Commands members had before H5 and N1, and why they are gone: a final reply is the answer. */
 const GONE: Record<string, string> = {

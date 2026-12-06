@@ -56,8 +56,9 @@ export interface EngineSeatsDeps {
   /** A member's thread title: "room · alias". */
   title(room: Room, participant: Participant): string;
   /**
-   * The service's T3 thread action within its per-call limit (RoomService.threadActionWithin): done, failed, or timeout
-   * when T3 has not confirmed it; a late outcome is logged under `what`.
+   * The service's T3 thread action within its per-call limit (RoomService.threadActionWithin), after a stop of what
+   * the member left running in the background on the thread: done, failed, or timeout when T3 has not confirmed it; a
+   * late outcome is logged under `what`.
    */
   threadAction(what: string, entry: { alias: string; threadId: string }, action: ThreadLifecycleAction): Promise<{ result: "done" | "failed" | "timeout"; detail?: string }>;
   log?(message: string, detail?: unknown): void;
@@ -601,9 +602,10 @@ export class EngineSeats {
 
   /**
    * A retired member's T3 thread: kept, or settled, archived or deleted as chosen; a thread also seated in another room
-   * is kept. T3 refuses a thread in a turn, and a turn can start between the read that found the thread free and the
-   * action: the harness starts one itself each time background work of the member ends, which is also what lets a
-   * waiting reseat go ahead. A refused action is sent again: at once when T3 lists the thread free, then each time the
+   * is kept. What the member left running in the background is stopped first, each time the action is sent: T3 refuses
+   * a thread with such work. T3 also refuses a thread in a turn, and a turn can start between the read that found the
+   * thread free and the action: the harness starts one itself each time background work of the member ends (stopped
+   * work too), which is also what lets a waiting reseat go ahead. A refused action is sent again: at once when T3 lists the thread free, then each time the
    * thread has changed and is free, until T3 takes it; the answer says when one is still to come. The wait is in memory
    * only: after a restart the thread stays as it is.
    */

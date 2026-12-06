@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Database } from "../db/database.ts";
 import type { Repos } from "../db/repos.ts";
 import type { T3Adapter, ThreadLifecycleAction } from "../adapter/types.ts";
-import { T3CommandRejected, T3OutcomeUnknown, T3Unavailable } from "../adapter/types.ts";
+import { T3CommandRejected, T3OutcomeUnknown, T3Unavailable, isPullRequestWatch } from "../adapter/types.ts";
 import type { RoomCommand, WorkspaceChoice } from "../domain/commands.ts";
 import { RoomError, notFound } from "../domain/errors.ts";
 import { DirectThreads, isDirectCommand, type DirectResult } from "./direct.ts";
@@ -187,7 +187,7 @@ export class RoomService {
       seatFresh: (room, old, ids) => this.seatFresh(room, old, ids),
       mirror: (participant, shell) => this.syncParticipantFromThread(participant, shell),
       title: threadTitleFor,
-      threadAction: (what, entry, action) => this.threadActionWithin(what, entry, action),
+      threadAction: (what, entry, action) => this.threadActionWithin(what, entry, action, { stopWork: true }),
       ...(log ? { log } : {}),
     });
     return this.engineSeats;
@@ -421,15 +421,21 @@ export class RoomService {
    * Sends one thread action now and answers within the limit: done, failed, or timeout. Timeout also when T3 was sent the
    * action and never answered it (T3OutcomeUnknown: the adapter's own limit, or the connection went): T3 may have
    * applied it, so it is not reported as failed. The late outcome is logged under `what` (room deletion, a member's
-   * removal or reseat). EngineSeats gets it as a dependency.
+   * removal or reseat). EngineSeats gets it as a dependency, with `stopWork`: what the member left running on the thread
+   * is stopped first (stopOwnWork), within the same limit, and a done answer names it.
    */
   private threadActionWithin<T extends { alias: string; threadId: string }>(
     what: string,
     entry: T,
     action: ThreadLifecycleAction,
+    options: { stopWork?: boolean } = {},
   ): Promise<T & { result: "done" | "failed" | "timeout"; detail?: string }> {
     const limit = this.threadActionTimeoutMs;
-    const sent = (async () => this.adapter.setThreadLifecycle({ commandId: randomUUID(), threadId: entry.threadId, action }))();
+    let stopped: string[] = [];
+    const sent = (async () => {
+      if (options.stopWork) stopped = await this.stopOwnWork(entry.threadId);
+      await this.adapter.setThreadLifecycle({ commandId: randomUUID(), threadId: entry.threadId, action });
+    })();
     return new Promise((resolve) => {
       let late = false;
       const timer = setTimeout(() => {
@@ -440,7 +446,7 @@ export class RoomService {
         () => {
           clearTimeout(timer);
           if (late) this.log(`${what}: @${entry.alias}'s thread ${entry.threadId} ${action} finished late in T3`);
-          else resolve({ ...entry, result: "done" });
+          else resolve({ ...entry, result: "done", ...(stopped.length > 0 ? { detail: `its background work was stopped first: ${stopped.join(", ")}` } : {}) });
         },
         (error: unknown) => {
           clearTimeout(timer);
@@ -453,6 +459,23 @@ export class RoomService {
         },
       );
     });
+  }
+
+  /**
+   * Stop what a member left running in the background on its thread (T3's Stop everything), and say what it was: T3
+   * refuses to settle, archive or delete a thread while such work runs. T3's watch of a pull request is not the
+   * member's work and asks for no stop. A stop T3 does not take is logged, and the action goes out all the same.
+   */
+  private async stopOwnWork(threadId: string): Promise<string[]> {
+    try {
+      const own = (await this.adapter.getThreadShell(threadId))?.pendingBackgroundTasks.filter((task) => !isPullRequestWatch(task)) ?? [];
+      if (own.length === 0) return [];
+      await this.adapter.controlThread({ commandId: randomUUID(), threadId, control: { type: "thread.stop" } });
+      return own.map((task) => `"${task.description}"`);
+    } catch (error) {
+      this.log(`background work on thread ${threadId} not stopped`, error instanceof Error ? error.message : String(error));
+      return [];
+    }
   }
 
   private async createRoom(command: Extract<RoomCommand, { type: "room.create" }>): Promise<CommandResult> {

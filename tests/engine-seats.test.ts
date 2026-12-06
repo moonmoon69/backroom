@@ -1101,6 +1101,73 @@ test("a shell older than T3's refusal lists the thread free while turns still ru
   }
 });
 
+test("a member that leaves with background work running: the work is stopped, then its thread goes as chosen; a kept thread and T3's watch of a pull request are left alone", async () => {
+  const h = await Seats.create(["C", "W", "V", "X"]);
+  try {
+    const [threadW, threadV, threadX] = [h.thread("W"), h.thread("V"), h.thread("X")];
+    const watch = { taskId: "pull-request-watch:github.com/demo/demo#7", kind: "monitor" as const, description: "Watching pull request #7", childThreadId: null };
+    const monitor = { taskId: "m1", kind: "monitor" as const, description: "comparison finishing", childThreadId: null };
+    const own = (threadId: string) => h.fake.thread(threadId).shell.pendingBackgroundTasks.filter((task) => task.taskId !== watch.taskId);
+    // T3 as it is: a thread with background work of the agent's is not settled, archived or deleted.
+    const apply = h.fake.setThreadLifecycle.bind(h.fake);
+    h.fake.setThreadLifecycle = async (input) => {
+      if (own(input.threadId).length > 0) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running background agents or commands, and settling would end them.`);
+      await apply(input);
+    };
+    const stops = (threadId: string) => h.fake.commands.filter((c) => c.type === "thread.stop" && c.threadId === threadId).length;
+
+    h.fake.background(threadW, ["gate", monitor]);
+    const removed = (await h.s.seats!.retire({ participantId: h.ids.W!, by: h.ids.C!, thread: "settle" })) as Removed;
+    assert.deepEqual(removed.thread, { threadId: threadW, action: "settle", result: "done", detail: 'its background work was stopped first: "background gate", "comparison finishing"' });
+    assert.deepEqual(own(threadW), [], "stopped in T3");
+    assert.ok(h.fake.thread(threadW).shell.settledAt);
+
+    // Only T3's watch of a pull request: nothing of the member's runs, so nothing is stopped.
+    h.fake.background(threadV, [watch]);
+    assert.deepEqual(((await h.run({ type: "participant.retire", participantId: h.ids.V!, thread: "archive" })) as Removed).thread, { threadId: threadV, action: "archive", result: "done" });
+    assert.equal(stops(threadV), 0);
+
+    // A thread that is kept keeps its work.
+    h.fake.background(threadX, ["gate"]);
+    assert.equal(((await h.run({ type: "participant.retire", participantId: h.ids.X!, thread: "keep" })) as Removed).thread?.result, "kept");
+    assert.equal(stops(threadX), 0);
+    assert.equal(own(threadX).length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test("a stop T3 does not take is not the end of it: the thread action goes out, and both go again when the thread has changed", async () => {
+  const h = await Seats.create();
+  try {
+    const threadV = h.thread("V");
+    const apply = h.fake.setThreadLifecycle.bind(h.fake);
+    h.fake.setThreadLifecycle = async (input) => {
+      if (h.fake.thread(input.threadId).shell.pendingBackgroundTasks.length > 0) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running background agents or commands, and settling would end them.`);
+      await apply(input);
+    };
+    const control = h.fake.controlThread.bind(h.fake);
+    let away = true;
+    h.fake.controlThread = async (input) => {
+      if (away) throw new T3Unavailable("T3 is not reachable");
+      await control(input);
+    };
+    h.fake.background(threadV, ["gate"]);
+    const removed = await settleOnRetire(h, "V");
+    assert.equal(removed.thread?.result, "failed");
+    assert.match(removed.thread?.detail ?? "", /is still running background agents or commands.*; Backroom sends it again when the thread is free$/);
+    assert.ok(h.s.repos.getParticipant(h.ids.V!)!.retiredAt, "the member has left all the same");
+    away = false;
+    // The harness's turn on a notice: the thread has changed, and its work still runs.
+    h.fake.startExternalRun(threadV, "<task-notification>");
+    h.fake.completeRun(threadV, { text: "Noted." });
+    await soon();
+    assert.ok(h.fake.thread(threadV).shell.settledAt, "stopped and settled on the thread's next change");
+  } finally {
+    h.close();
+  }
+});
+
 test("a thread deleted in T3 while its refused action waits is sent nothing more", async () => {
   const h = await Seats.create();
   try {

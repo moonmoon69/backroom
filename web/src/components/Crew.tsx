@@ -555,7 +555,7 @@ export function RemoveParticipantDialog({ participant, onClose }: { participant:
     if (!result) return;
     const outcome = result.type === "participant.updated" && "thread" in result ? (result as Extract<CommandResult, { type: "participant.updated" }>).thread : undefined;
     if (outcome && outcome.action !== "keep") {
-      if (outcome.result === "done") toast(`@${participant.alias} removed; its thread was ${outcome.action === "delete" ? "deleted" : `${outcome.action}d`} in T3.`, "success");
+      if (outcome.result === "done") toast(`@${participant.alias} removed; its thread was ${outcome.action === "delete" ? "deleted" : `${outcome.action}d`} in T3${outcome.detail ? ` (${outcome.detail})` : ""}.`, "success");
       else if (outcome.result === "kept") toast(`@${participant.alias} removed; its thread was kept in T3 (${outcome.detail ?? "still in use"}).`, "info");
       else if (outcome.result === "timeout") toast(`@${participant.alias} removed; the ${outcome.action} of its thread was sent to T3, not confirmed in time (may still go through).`);
       else toast(`@${participant.alias} removed, but T3 did not ${outcome.action} the thread: ${outcome.detail ?? "failed"}`);
@@ -579,7 +579,7 @@ export function RemoveParticipantDialog({ participant, onClose }: { participant:
               </option>
             ))}
           </select>
-          <span className="hint">{THREAD_CHOICES.find((c) => c.key === thread)?.help}. A thread also seated in another room is always kept.</span>
+          <span className="hint">{THREAD_CHOICES.find((c) => c.key === thread)?.help}. A thread also seated in another room is always kept.{thread === "keep" ? "" : " Background work the member left running is stopped."}</span>
         </label>
         )}
         {deleting ? (

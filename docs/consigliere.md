@@ -57,7 +57,7 @@ The board is the room's saved record: every request and answer, who sent it, to 
   bin/rooms-board state "…" --as fable.a3a51677        # replace the room state
   bin/rooms-board seat astra --as fable.a3a51677       # seats that saved crew member
   bin/rooms-board reseat opus "item 4" --as fable.a3a51677  # a checkpoint from @opus, then a fresh seat takes over with it
-  bin/rooms-board retire opus --as fable.a3a51677      # @opus leaves the room (refused while it has work open; a briefing it never answered goes with it); its thread goes as your setting says, kept by default
+  bin/rooms-board retire opus --as fable.a3a51677      # @opus leaves the room (refused while it has work open; a briefing it never answered goes with it); its thread goes as your setting says, kept by default; unless it is kept, what the member left running in the background is stopped first
   ```
 
   The `#51` a member is told to read is the `#51` you see. This also gives every member a way to read posts a long briefing shortened.
