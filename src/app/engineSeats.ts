@@ -58,9 +58,9 @@ export interface EngineSeatsDeps {
   /**
    * The service's T3 thread action within its per-call limit (RoomService.threadActionWithin), after a stop of what
    * the member left running in the background on the thread: done, failed, or timeout when T3 has not confirmed it; a
-   * late outcome is logged under `what`.
+   * late outcome is logged under `what`. `stopped` is the caller's, one per member leaving: the tasks already stopped.
    */
-  threadAction(what: string, entry: { alias: string; threadId: string }, action: ThreadLifecycleAction): Promise<{ result: "done" | "failed" | "timeout"; detail?: string }>;
+  threadAction(what: string, entry: { alias: string; threadId: string }, action: ThreadLifecycleAction, stopped: Set<string>): Promise<{ result: "done" | "failed" | "timeout"; detail?: string }>;
   log?(message: string, detail?: unknown): void;
 }
 
@@ -602,22 +602,24 @@ export class EngineSeats {
 
   /**
    * A retired member's T3 thread: kept, or settled, archived or deleted as chosen; a thread also seated in another room
-   * is kept. What the member left running in the background is stopped first, each time the action is sent: T3 refuses
-   * a thread with such work. T3 also refuses a thread in a turn, and a turn can start between the read that found the
+   * is kept. What the member left running in the background is stopped first, once for each task: T3 refuses a thread
+   * with such work. T3 also refuses a thread in a turn, and a turn can start between the read that found the
    * thread free and the action: the harness starts one itself each time background work of the member ends (stopped
-   * work too), which is also what lets a waiting reseat go ahead. A refused action is sent again: at once when T3 lists the thread free, then each time the
-   * thread has changed and is free, until T3 takes it; the answer says when one is still to come. The wait is in memory
-   * only: after a restart the thread stays as it is.
+   * work too), which is also what lets a waiting reseat go ahead. A refused action is sent again: at once when T3 lists
+   * the thread free, then each time the thread has changed and is free, until T3 takes it; the answer says when one is
+   * still to come. The wait is in memory only: after a restart the thread stays as it is.
    */
   private async threadAction(participant: Participant, binding: SessionBinding, action: ThreadLifecycleAction | "keep"): Promise<ThreadOutcome> {
     const { threadId } = binding;
     if (action === "keep") return { threadId, action, result: "kept" };
+    const stopped = new Set<string>();
     const send = async (): Promise<ThreadOutcome> => {
       const elsewhere = this.repos.listActiveBindings().some((b) => b.threadId === threadId && b.participantId !== participant.id && this.repos.getParticipant(b.participantId)?.roomId !== participant.roomId);
       if (elsewhere) return { threadId, action, result: "kept", detail: "also used in another room" };
       // Within the same per-call limit as room deletion: T3 answering late, or not at all, holds nobody up.
       const room = this.repos.getRoom(participant.roomId);
-      const { result, detail } = await this.deps.threadAction(`@${participant.alias} left room "${room?.title ?? participant.roomId}"`, { alias: participant.alias, threadId }, action);
+      const what = `@${participant.alias} left room "${room?.title ?? participant.roomId}"`;
+      const { result, detail } = await this.deps.threadAction(what, { alias: participant.alias, threadId }, action, stopped);
       return { threadId, action, result, ...(detail !== undefined ? { detail } : {}) };
     };
     let outcome = await send();

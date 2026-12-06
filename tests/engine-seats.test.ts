@@ -1137,6 +1137,41 @@ test("a member that leaves with background work running: the work is stopped, th
   }
 });
 
+test("T3 lists stopped work until its provider reports the end: the work is stopped once, and its thread goes when the work has gone", async () => {
+  const h = await Seats.create();
+  try {
+    const threadV = h.thread("V");
+    const apply = h.fake.setThreadLifecycle.bind(h.fake);
+    h.fake.setThreadLifecycle = async (input) => {
+      if (h.fake.thread(input.threadId).shell.pendingBackgroundTasks.length > 0) throw new Error(`T3 refused orchestration.dispatchCommand: Thread ${input.threadId} is still running background agents or commands, and settling would end them.`);
+      await apply(input);
+    };
+    // T3 takes the stop, which changes the thread, and goes on listing the work. Past five stops it gives in, so a
+    // service that stops on every change fails here instead of going round for good.
+    const control = h.fake.controlThread.bind(h.fake);
+    let stops = 0;
+    h.fake.controlThread = async (input) => {
+      await control(input);
+      stops += 1;
+      if (stops <= 5) h.fake.background(threadV, ["gate"]);
+    };
+    h.fake.background(threadV, ["gate"]);
+    assert.equal((await settleOnRetire(h, "V")).thread?.result, "failed");
+    await soon();
+    assert.equal(stops, 1);
+    assert.equal(h.fake.thread(threadV).shell.settledAt ?? null, null);
+    // The provider reports the end; the harness answers the notice.
+    h.fake.background(threadV, []);
+    h.fake.startExternalRun(threadV, "<task-notification>");
+    h.fake.completeRun(threadV, { text: "Stopped." });
+    await soon();
+    assert.ok(h.fake.thread(threadV).shell.settledAt);
+    assert.equal(stops, 1);
+  } finally {
+    h.close();
+  }
+});
+
 test("a stop T3 does not take is not the end of it: the thread action goes out, and both go again when the thread has changed", async () => {
   const h = await Seats.create();
   try {
