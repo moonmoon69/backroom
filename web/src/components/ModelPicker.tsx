@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Keyboa
 import { api, ApiError, useProviders } from "../api.ts";
 import type { CatalogEntry, ModelSelection, ProviderInfo } from "../types.ts";
 import { MOBILE_QUERY, useMediaQuery } from "../useMediaQuery.ts";
-import { cachedCatalog, entryKey, loadCatalog, selectionFor } from "./catalog.ts";
+import { entryKey, loadCatalog, selectionFor, useCatalog } from "./catalog.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { Popover } from "./Popover.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
@@ -112,7 +112,7 @@ function ModelPickerContent({
   providerFilter,
 }: ModelPickerProps) {
   const { toast } = useToast();
-  const [catalog, setCatalog] = useState<CatalogEntry[] | null>(cachedCatalog);
+  const catalog = useCatalog();
   const { providers } = useProviders(true);
   const [findingModels, setFindingModels] = useState(false);
   const favorites = useFavorites();
@@ -130,16 +130,9 @@ function ModelPickerContent({
 
   useEffect(() => {
     let cancelled = false;
-    loadCatalog()
-      .then((entries) => {
-        if (!cancelled) setCatalog(entries);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setCatalog((current) => current ?? []);
-          toast(error instanceof ApiError ? error.message : String(error));
-        }
-      });
+    loadCatalog().catch((error) => {
+      if (!cancelled) toast(error instanceof ApiError ? error.message : String(error));
+    });
     return () => {
       cancelled = true;
     };
@@ -153,7 +146,6 @@ function ModelPickerContent({
       await api.refreshProviders({ models: true });
       const before = new Set((catalog ?? []).map(entryKey));
       const entries = await loadCatalog(true);
-      setCatalog(entries);
       const added = entries.filter((entry) => !before.has(entryKey(entry))).length;
       toast(added > 0 ? `T3 found ${added} new model${added === 1 ? "" : "s"}` : "T3 has no new models");
     } catch (error) {

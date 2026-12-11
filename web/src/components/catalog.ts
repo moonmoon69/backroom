@@ -1,6 +1,7 @@
 /** T3's model catalog as the pickers use it: one shared read per page, and the selection a catalog entry stands for. */
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { api } from "../api.ts";
+import { CatalogStore } from "../catalogStore.ts";
 import type { CatalogEntry, ModelOptionDescriptor, ModelSelection } from "../types.ts";
 
 /** Default value for one descriptor: the isDefault option (else the first) for selects, defaultValue === true for booleans. */
@@ -25,39 +26,21 @@ export function selectionFor(entry: Pick<CatalogEntry, "instanceId" | "model" | 
 
 export const entryKey = (entry: Pick<CatalogEntry, "instanceId" | "model">): string => `${entry.instanceId}\u0000${entry.model}`;
 
-// T3's model catalog, shared by every picker and options menu, and read again once a minute old, so a model T3 has
-// added since the page loaded turns up the next time a picker opens. `fresh` reads it now (after a model refresh).
-const CATALOG_MAX_AGE_MS = 60_000;
-let catalogLoad: { at: number; value: Promise<CatalogEntry[]> } | null = null;
-let lastCatalog: CatalogEntry[] | null = null;
-export function loadCatalog(fresh = false): Promise<CatalogEntry[]> {
-  if (fresh || !catalogLoad || Date.now() - catalogLoad.at > CATALOG_MAX_AGE_MS) {
-    const value = api.catalog().then(
-      (entries) => (lastCatalog = entries),
-      (error: unknown) => {
-        if (catalogLoad?.value === value) catalogLoad = null;
-        throw error;
-      },
-    );
-    catalogLoad = { at: Date.now(), value };
-  }
-  return catalogLoad.value;
-}
+const store = new CatalogStore(() => api.catalog());
 
-/** The last catalog read, to show while a newer one loads. */
-export const cachedCatalog = (): CatalogEntry[] | null => lastCatalog;
+/** T3's catalog from the page's one shared read (see CatalogStore); `fresh` reads it now. */
+export const loadCatalog = (fresh = false): Promise<CatalogEntry[]> => store.load(fresh);
 
+// A page that was put away reads again when it is back in view: nothing else asks while no picker opens.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && store.watched) void store.load().catch(() => {});
+});
+
+/** The catalog as last read, null until the first read ends; it follows every later read on the page. */
 export function useCatalog(): CatalogEntry[] | null {
-  const [catalog, setCatalog] = useState<CatalogEntry[] | null>(cachedCatalog);
+  const catalog = useSyncExternalStore(store.subscribe, store.current);
   useEffect(() => {
-    let cancelled = false;
-    loadCatalog().then(
-      (entries) => !cancelled && setCatalog(entries),
-      () => !cancelled && setCatalog((current) => current ?? []),
-    );
-    return () => {
-      cancelled = true;
-    };
+    void store.load().catch(() => {});
   }, []);
   return catalog;
 }
