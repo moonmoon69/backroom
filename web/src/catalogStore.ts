@@ -18,7 +18,7 @@ export class CatalogStore {
     this.now = now;
   }
 
-  /** The catalog last read; null until a first read has ended. */
+  /** The catalog last read; null until a read has come in. */
   current = (): CatalogEntry[] | null => this.held;
 
   /** Whether anything on the page is showing the catalog. */
@@ -35,8 +35,7 @@ export class CatalogStore {
 
   /**
    * The catalog, read again once the last read is a minute old, or now with `fresh` (after a model refresh). Only the
-   * newest read is kept. A read that fails is tried again on the next call; with nothing held yet it leaves an empty
-   * catalog, so what waits on one can go on without it.
+   * newest read is kept. A read that fails changes nothing held and is tried again on the next call.
    */
   load(fresh = false): Promise<CatalogEntry[]> {
     if (fresh || !this.reading || this.now() - this.reading.at > CATALOG_MAX_AGE_MS) {
@@ -46,10 +45,7 @@ export class CatalogStore {
           return entries;
         },
         (error: unknown) => {
-          if (this.reading?.value === value) {
-            this.reading = null;
-            if (this.held === null) this.hold([]);
-          }
+          if (this.reading?.value === value) this.reading = null;
           throw error;
         },
       );

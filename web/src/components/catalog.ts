@@ -36,7 +36,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && store.watched) void store.load().catch(() => {});
 });
 
-/** The catalog as last read, null until the first read ends; it follows every later read on the page. */
+/** The catalog as last read, null until a read has come in; it follows every later read on the page. */
 export function useCatalog(): CatalogEntry[] | null {
   const catalog = useSyncExternalStore(store.subscribe, store.current);
   useEffect(() => {

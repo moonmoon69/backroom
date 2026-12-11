@@ -65,6 +65,8 @@ function subscribeFavorites(listener: () => void): () => void {
 
 const useFavorites = (): ReadonlySet<string> => useSyncExternalStore(subscribeFavorites, readFavorites);
 
+const NO_ENTRIES: CatalogEntry[] = [];
+
 /** Default first, legacy last, otherwise the server's order. */
 const rankEntry = (entry: CatalogEntry): number => (entry.isDefault ? 0 : entry.isLegacy ? 2 : 1);
 
@@ -112,7 +114,9 @@ function ModelPickerContent({
   providerFilter,
 }: ModelPickerProps) {
   const { toast } = useToast();
-  const catalog = useCatalog();
+  // A picker whose own read failed goes on with an empty catalog; one opened later waits for the read it starts.
+  const [readFailed, setReadFailed] = useState(false);
+  const catalog = useCatalog() ?? (readFailed ? NO_ENTRIES : null);
   const { providers } = useProviders(true);
   const [findingModels, setFindingModels] = useState(false);
   const favorites = useFavorites();
@@ -131,7 +135,9 @@ function ModelPickerContent({
   useEffect(() => {
     let cancelled = false;
     loadCatalog().catch((error) => {
-      if (!cancelled) toast(error instanceof ApiError ? error.message : String(error));
+      if (cancelled) return;
+      setReadFailed(true);
+      toast(error instanceof ApiError ? error.message : String(error));
     });
     return () => {
       cancelled = true;

@@ -64,15 +64,15 @@ test("an older read that ends after a newer one is not kept", async () => {
   assert.deepEqual(store.current()?.map((e) => e.model), ["new"]);
 });
 
-test("a failed read leaves an empty catalog when none is held, keeps the one held, and is tried again", async () => {
+test("a failed read changes nothing held and is tried again on the next call", async () => {
   const { store, reads } = fixture();
   let told = 0;
   store.subscribe(() => told++);
   const failed = store.load();
   reads[0]!.reject(new Error("T3 is away"));
   await assert.rejects(failed, /T3 is away/);
-  assert.deepEqual(store.current(), []);
-  assert.equal(told, 1);
+  assert.equal(store.current(), null);
+  assert.equal(told, 0);
 
   const again = store.load();
   assert.equal(reads.length, 2);
