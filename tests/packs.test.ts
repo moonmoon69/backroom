@@ -388,6 +388,8 @@ test("pstack seeded from the clone Poteto mode made: taken as it is, no new clon
   const inode = statSync(join(folder, ".git")).ino;
   const { packs, repos } = packsFor({ dataDir, pstack: up.bare });
   assert.equal(repos.getPack(PSTACK_PACK)!.pinned, null, "no pin before it is looked at");
+  assert.deepEqual(packs.agentsLines(), [], "no line until the user picks one");
+  await packs.setStanding(PSTACK_PACK, POTETO_WORDS.principles.text);
   assert.deepEqual(packs.agentsLines(), [`- ${POTETO_WORDS.principles.text.split("{folder}").join(folder)}`], "pointed at as it was, before the first look");
   await packs.tick();
   const pack = repos.getPack(PSTACK_PACK)!;
@@ -504,13 +506,13 @@ test("while Take update's checkout runs, the agents file and the briefing read e
   assert.equal(packs.standing()[0]!.commit, next.slice(0, 7), "and as it is once it has moved");
 });
 
-test("the migration: pstack's row from Poteto mode's keys (Off, Principles, the whole mode, a pin), the old keys gone for good, a saved template's {poteto} now {skills}", () => {
+test("the migration: pstack's row from Poteto mode's keys (no line unless the whole mode was picked; a pin), the old keys gone for good, a saved template's {poteto} now {skills}", () => {
   const cases: Array<[Record<string, string>, string | null]> = [
-    [{}, POTETO_WORDS.principles.text],
+    [{}, null],
     [{ "poteto.enabled": "off" }, null],
     [{ "poteto.scope": "full" }, POTETO_WORDS.full.text],
     [{ "poteto.enabled": "off", "poteto.scope": "full" }, null],
-    [{ "poteto.pin": "v0.15.0" }, POTETO_WORDS.principles.text],
+    [{ "poteto.pin": "v0.15.0" }, null],
   ];
   for (const [keys, standing] of cases) {
     const path = join(dir("db"), "rooms.sqlite");

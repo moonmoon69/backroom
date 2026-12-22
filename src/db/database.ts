@@ -8,9 +8,9 @@ const sql = (text: string): string => `'${text.replace(/'/g, "''")}'`;
 
 /**
  * Skill packs (src/app/packs.ts) and the user's lines on skills (src/app/skillRoster.ts). pstack, which Poteto mode kept in
- * data/skills/cursor-plugins, is the first pack, in the same folder, with what Poteto mode's keys said: Off is no standing
- * text, Principles and the whole mode their two texts, and a pin its pin (its commit is read from the clone when there is
- * none). The old keys go, and a saved agents-file template's {poteto} becomes {skills}.
+ * data/skills/cursor-plugins, is the first pack, in the same folder. It has no standing text until the user picks one in
+ * Settings → Skills; Poteto mode's key for the whole mode keeps its text, and a pin its pin (its commit is read from the
+ * clone when there is none). The old keys go, and a saved agents-file template's {poteto} becomes {skills}.
  */
 const SKILL_PACKS = `
   CREATE TABLE packs (
@@ -35,7 +35,6 @@ const SKILL_PACKS = `
     CASE
       WHEN (SELECT value FROM kv WHERE key = 'poteto.enabled') = 'off' THEN NULL
       WHEN (SELECT value FROM kv WHERE key = 'poteto.scope') = 'full' THEN ${sql(POTETO_WORDS.full.text)}
-      ELSE ${sql(POTETO_WORDS.principles.text)}
     END,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   );

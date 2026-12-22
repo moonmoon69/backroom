@@ -16,7 +16,7 @@ export const FOLDER_PLACEHOLDER = "{folder}";
 const MODE_PATHS = `${FOLDER_PLACEHOLDER}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${FOLDER_PLACEHOLDER}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md)`;
 
 /**
- * pstack's two standing texts, the one source of both (the migration seeds them from Poteto mode's positions). Principles
+ * pstack's two standing texts, the one source of both; neither is on until the user picks it. Principles
  * (the user's #74 and #89 in the agents.md room): poteto-mode's principles, reply and comment rules apply, and its triggers
  * and playbooks, the process half, are the room's to call for, since the Consigliere routes work, seats the reviewer and
  * names the playbook a job needs. The three principles left out ask for that half too: data shapes first, subagents, a
