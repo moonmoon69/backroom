@@ -368,7 +368,7 @@ export const DEFAULT_AGENTS_TEMPLATE = [
   "",
   "- Judge a change by the system it leaves behind, not by the size of its diff: fewer concepts, owners, settings and special cases. A wider change that removes a special case beats a patch that adds one.",
   "- Fix a problem at its owner. When the owner's shape is the problem, change the owner.",
-  "- Add nothing the request does not need: no shim, compatibility path, setting, table or safeguard. When the work grows past the request by adding, stop and ask; when it grows by removing, go on and say what went.",
+  "- Add nothing the request does not need: no shim, compatibility path, setting, table or safeguard. When the work grows past the request by adding, stop and ask. When it grows by removing, go on and say what went, as long as what people use stays the same.",
   "- When the user proposes a shape, build it, unless you can name the case it fails or a simpler shape that does the same. For an open design or product decision, offer two or three, the simplest and cleanest end state first, each with the case it cannot handle. For anything else, just make the change.",
   SKILLS_PLACEHOLDER,
   "",

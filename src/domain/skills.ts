@@ -19,12 +19,13 @@ const MODE_PATHS = `${FOLDER_PLACEHOLDER}/pstack/skills/poteto-mode/SKILL.md (Cl
  * pstack's two standing texts, the one source of both (the migration seeds them from Poteto mode's positions). Principles
  * (the user's #74 and #89 in the agents.md room): poteto-mode's principles, reply and comment rules apply, and its triggers
  * and playbooks, the process half, are the room's to call for, since the Consigliere routes work, seats the reviewer and
- * names the playbook a job needs. The whole mode (#119): the mode as its author publishes it, with no scope sentence.
+ * names the playbook a job needs. The three principles left out ask for that half too: data shapes first, subagents, a
+ * tool for each job. The whole mode (#119): the mode as its author publishes it, with no scope sentence.
  */
 export const POTETO_WORDS = {
   principles: {
     label: "Principles and reply rules",
-    text: `Follow the Principles (except Build the Lever), Writing the reply and Comments sections of poteto-mode: ${MODE_PATHS}. Its triggers and playbooks apply only when your assignment names them. Where they differ, the project's own rules win.`,
+    text: `Follow the Principles, Writing the reply and Comments sections of poteto-mode: ${MODE_PATHS}. Leave out Foundational Thinking, Guard the Context Window and Build the Lever. Its triggers and playbooks apply only when your assignment names them. Where they differ, the project's own rules win.`,
   },
   full: {
     label: "The whole mode",

@@ -24,6 +24,7 @@ test("standing sections count as changed for what a member acts on, not for who 
   assert.deepEqual(changedStanding(had, standingFingerprint({ ...base, workspaces: [ws("p1", "sol1", "main"), ws("p2", "sol2", "main")] })), ["workspaces"], "someone now shares the folder");
   const off = { ...base, room: { ...room, browserEnabled: false }, browsers: null };
   assert.deepEqual(changedStanding(had, standingFingerprint(off)), ["browsers"]);
+  assert.deepEqual(changedStanding({ ...had, role: "member" }, standingFingerprint(base)), ["role"], "a seat told the Rules line in other words is told it again");
 
   assert.equal(
     briefingHeader(off, ["browsers"], { seat: false }).join("\n"),

@@ -398,7 +398,7 @@ test("pstack seeded from the clone Poteto mode made: taken as it is, no new clon
   assert.deepEqual(
     packs.agentsLines(),
     [
-      `- Follow the Principles (except Build the Lever), Writing the reply and Comments sections of poteto-mode: ${folder}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${folder}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md). Its triggers and playbooks apply only when your assignment names them. Where they differ, the project's own rules win.`,
+      `- Follow the Principles, Writing the reply and Comments sections of poteto-mode: ${folder}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${folder}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md). Leave out Foundational Thinking, Guard the Context Window and Build the Lever. Its triggers and playbooks apply only when your assignment names them. Where they differ, the project's own rules win.`,
     ],
     "the principles line, word for word",
   );
