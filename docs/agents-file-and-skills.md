@@ -4,7 +4,7 @@ The instructions file Backroom writes into a project's folder, and the skills yo
 
 ## The agents file
 
-An agent should work the way its project asks, whoever gave it the work. So Backroom puts a short file in each project with working habits in four sections: **Approach**, **Working on an assignment**, **Validation** and **Documentation**. The text is the template below. It says nothing about routing, models or how a harness does the work: routing is the Consigliere's, and the rest is the harness's own.
+An agent should work the way its project asks, whoever gave it the work. So Backroom puts a short file in each project saying how the owner wants work done, in five sections: **What a good change is**, **What needs the user first**, **Checking**, **Reviewing** and **Writing**. The text is the template below. It holds only what an agent cannot tell from the project itself: no step-by-step process, and nothing about routing, models or how a harness does the work.
 
 **What Backroom writes, and when.** Only when a room is created (with **+** on the overview), in the project's folder, and only once per folder:
 

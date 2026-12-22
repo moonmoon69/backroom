@@ -13,7 +13,7 @@ export const PSTACK_FOLDER = "cursor-plugins";
 /** Where a standing text names its pack's folder: filled with the folder's real path wherever the text is used. */
 export const FOLDER_PLACEHOLDER = "{folder}";
 
-const MODE_PATHS = `${FOLDER_PLACEHOLDER}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${FOLDER_PLACEHOLDER}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md); skip setup-pstack.`;
+const MODE_PATHS = `${FOLDER_PLACEHOLDER}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${FOLDER_PLACEHOLDER}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md)`;
 
 /**
  * pstack's two standing texts, the one source of both (the migration seeds them from Poteto mode's positions). Principles
@@ -24,11 +24,11 @@ const MODE_PATHS = `${FOLDER_PLACEHOLDER}/pstack/skills/poteto-mode/SKILL.md (Cl
 export const POTETO_WORDS = {
   principles: {
     label: "Principles and reply rules",
-    text: `Follow poteto-mode's principles, reply and comment rules at ${MODE_PATHS} Its triggers and playbooks apply only when your assignment names them: no how, architect, arena, interrogate or swarm fan-out, no mandatory subagent delegation, no data-shape-first or lever-building rule, no plan template and no pull request otherwise. Where the mode conflicts with this file, this file wins.`,
+    text: `Follow the Principles (except Build the Lever), Writing the reply and Comments sections of poteto-mode: ${MODE_PATHS}. Its triggers and playbooks apply only when your assignment names them. Where they differ, the project's own rules win.`,
   },
   full: {
     label: "The whole mode",
-    text: `For any non-trivial job, read and follow poteto-mode at ${MODE_PATHS} Where the mode conflicts with this file, this file wins.`,
+    text: `For any non-trivial job, read and follow poteto-mode: ${MODE_PATHS}. Skip setup-pstack. Where they differ, the project's own rules win.`,
   },
 } as const;
 

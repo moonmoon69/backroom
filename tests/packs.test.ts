@@ -398,9 +398,9 @@ test("pstack seeded from the clone Poteto mode made: taken as it is, no new clon
   assert.deepEqual(
     packs.agentsLines(),
     [
-      `- Follow poteto-mode's principles, reply and comment rules at ${folder}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${folder}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md); skip setup-pstack. Its triggers and playbooks apply only when your assignment names them: no how, architect, arena, interrogate or swarm fan-out, no mandatory subagent delegation, no data-shape-first or lever-building rule, no plan template and no pull request otherwise. Where the mode conflicts with this file, this file wins.`,
+      `- Follow the Principles (except Build the Lever), Writing the reply and Comments sections of poteto-mode: ${folder}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${folder}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md). Its triggers and playbooks apply only when your assignment names them. Where they differ, the project's own rules win.`,
     ],
-    "Poteto mode's principles line, word for word",
+    "the principles line, word for word",
   );
   assert.deepEqual(packs.state(pack).skills.map((s) => s.path).filter((p) => p.startsWith("other")), [], "a sparse clone's skills are those it holds");
   const next = up.commit("pstack and another plugin", { files: { "pstack/skills/tdd/SKILL.md": "---\nname: tdd\ndescription: newer\n---\n", "other-plugin/README.md": "changed\n" } });
@@ -408,7 +408,7 @@ test("pstack seeded from the clone Poteto mode made: taken as it is, no new clon
   const detail = await packs.updateDetail(PSTACK_PACK, next);
   assert.deepEqual(detail.files, [{ status: "M", path: "pstack/skills/tdd/SKILL.md" }], "only what the clone keeps");
   await packs.setStanding(PSTACK_PACK, POTETO_WORDS.full.text);
-  assert.deepEqual(packs.agentsLines(), [`- For any non-trivial job, read and follow poteto-mode at ${folder}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${folder}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md); skip setup-pstack. Where the mode conflicts with this file, this file wins.`]);
+  assert.deepEqual(packs.agentsLines(), [`- For any non-trivial job, read and follow poteto-mode: ${folder}/pstack/skills/poteto-mode/SKILL.md (Claude Code: the copy at ${folder}/harness/pstack/claude-code/skills/poteto-mode/SKILL.md). Skip setup-pstack. Where they differ, the project's own rules win.`]);
   await packs.setStanding(PSTACK_PACK, null);
   assert.deepEqual(packs.agentsLines(), [], "no standing line: no line");
 });

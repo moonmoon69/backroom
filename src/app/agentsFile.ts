@@ -1,10 +1,7 @@
 /**
- * The agents file (A1): the habits every agent working in a project keeps whoever assigned the work (the approach to a
- * change: measured by the system it leaves, said before building, two or three shapes for a decision, fixed at the owner,
- * one authoritative definition; the assignment: how far to go without the user, a branch and worktree of its own, what a
- * writer, a reviewer and a plan deliver; validation: the project's checks, tests of behaviour; documentation: present
- * tense, a detail once, comments for the why, and every answer ending with decisions, changes, verification and a
- * Handoff), in the project's folder, where every harness reads it. Codex, Cursor and Antigravity read AGENTS.md; Claude Code reads
+ * The agents file (A1): how the owner wants work done, whoever assigned it (what a good change is, what needs the user
+ * first, checking, reviewing, writing), and nothing an agent can tell from the project itself, in the project's folder,
+ * where every harness reads it. Codex, Cursor and Antigravity read AGENTS.md; Claude Code reads
  * CLAUDE.md (AGENTS.md only where no CLAUDE.md is), and follows a line `@AGENTS.md` in it as an import. So one AGENTS.md
  * and a one-line CLAUDE.md importing it reach all four; a copy of the text would drift, and Cursor, which reads both
  * files, would load it twice. docs/agents-file-and-skills.md ("The agents file") has the table and its evidence.
@@ -359,41 +356,41 @@ export function checksPhrase(checks: string[]): string {
 }
 
 /**
- * The default template, the one source of the default AGENTS.md: the worker's habits in words that fit any project and
- * any harness, with {checks} where the project's checks go and {skills} where the skill packs' standing lines go.
+ * The default template, the one source of the default AGENTS.md: how the owner wants work done, in words that fit any
+ * project and any harness, with {checks} where the project's checks go and {skills} where the skill packs' standing lines go.
  */
 export const DEFAULT_AGENTS_TEMPLATE = [
   "# Working in this project",
   "",
-  "The habits of every agent working here, whoever assigned the work. What the project is and how it is built is in its own documents; this file holds only how to work.",
+  "What the project is and how it is built is in its own documents. This file holds only how the owner wants work done.",
   "",
-  "## Approach",
+  "## What a good change is",
   "",
-  "- Measure a change by the system it leaves behind, not by the size of its diff: count the concepts, owners, paths, settings and special cases after it against those before. A patch that adds a special case loses to a wider change that removes one. Add no shim, compatibility path, setting or table unless the data is new; reuse what exists first.",
-  "- Say what the change adds and removes before building, with the files. When it grows past that by adding, stop and report the excess as the user's decision; when it grows by removing, continue and report what it removed.",
-  "- For a design or product decision, offer two or three shapes with the simplest result first, each with what it adds and removes and the one case it cannot handle, and recommend the one that leaves the simplest system. When the user has proposed a shape, build it unless you can name the case it fails. A routine change gets no alternatives: make it.",
-  "- Read the code that owns a behaviour and its tests before you change it, trace the callers and update every consumer. Fix a problem at its owner; when the owner's shape is the problem, change the owner rather than patch around it. Keep the change to the task.",
-  "- Each rule, format and state transition has one authoritative definition. Regenerate every derived view from it, and update the docs a change makes untrue, in the same change.",
+  "- Judge a change by the system it leaves behind, not by the size of its diff: fewer concepts, owners, settings and special cases. A wider change that removes a special case beats a patch that adds one.",
+  "- Fix a problem at its owner. When the owner's shape is the problem, change the owner.",
+  "- Add nothing the request does not need: no shim, compatibility path, setting, table or safeguard. When the work grows past the request by adding, stop and ask; when it grows by removing, go on and say what went.",
+  "- When the user proposes a shape, build it, unless you can name the case it fails or a simpler shape that does the same. For an open design or product decision, offer two or three, the simplest and cleanest end state first, each with the case it cannot handle. For anything else, just make the change.",
   SKILLS_PLACEHOLDER,
   "",
-  "## Working on an assignment",
+  "## What needs the user first",
   "",
-  "- Keep going while a step needs no decision from the user: resolve routine choices yourself, and raise decisions that change scope, product behaviour or shared contracts. Stop and ask before anything hard to undo: rewriting published history, deleting runtime state, merging into the default branch when it is not the branch you were given, tagging or releasing. The user releases.",
-  "- Commit on a branch of your own, in a worktree of your own when another agent works in the same checkout. Integrate into the branch you were given and remove the worktrees you no longer need; merge into the default branch only when it is the branch you were given or you were asked.",
-  "- A writer delivers the change committed on the assigned branch, with its tests and the checks it ran, after reviewing its own diff and fixing what that found.",
-  "- A reviewer reads the diff, runs the checks and answers pass or fail. A fail is a reproducible defect, an addition the task did not ask for, or a result more complex than one that meets the same words, named by file, line and reason, with how to show it fails or what it exceeds; an unproven concern is a note. One round by default; then whoever assigned the work rules. A reproducible behavioural finding gets a regression check that fails without the fix.",
-  "- A plan is for work that needs coordination across several slices. It names each slice's files, behaviour, contracts and verification, gives concurrent edits disjoint ownership (slices that edit the same files are one slice) and ends with an integration check on the merged tree, so anyone can start a slice from the plan alone.",
+  "Rewriting published history, deleting runtime state, merging into the default branch unless your assignment says so, tagging, releasing. Also a change of scope, product behaviour or shared contract. Decide everything else yourself.",
   "",
-  "## Validation",
+  "## Checking",
   "",
-  `- Run the project's checks before you report ready: ${CHECKS_PLACEHOLDER}. Say what you ran and what it printed, and name every check you skipped and every prerequisite you lacked.`,
-  "- Test observable behaviour and failure handling, not implementation. A test that alters shared state restores it; a check on a shared resource asserts on what the test itself made.",
+  `- Run the project's checks before you report ready: ${CHECKS_PLACEHOLDER}. Say what you ran, and name any check you skipped.`,
+  "- A test asserts what a user can observe, and only on what the test itself made. When a test fails, first ask whether the test is right, and say so if it is not; never bend the product to suit a bad test.",
+  "- When another agent shares the checkout, use a worktree and branch of your own, and remove the worktree when you are done.",
   "",
-  "## Documentation",
+  "## Reviewing",
   "",
-  "- Describe the current system in concise present-tense prose. A detail lives once, with its owner, and everything else points to it. Change history belongs in commit messages, not in comments or docs.",
-  "- Comments explain only non-obvious invariants, ordering, security, concurrency and data-integrity constraints. Write no separate status or report files unless asked.",
-  "- End every answer with what needs a decision, what changed, what was verified and any limits, then a Handoff: the paths, the branch and the commit where your work is, and anything left unintegrated.",
+  "Answer pass or fail. A fail is a defect you can reproduce, something nobody asked for, or a result more complex than one that does the same; give file, line and how to show it. Anything unproven is a note. One round.",
+  "",
+  "## Writing",
+  "",
+  "- To the user: plain words, the answer first, then what they have to decide. Explain a name they have not used themselves, and leave out internal ids and code names.",
+  "- When you changed files, say what changed, what you checked, and the branch and commit. When you changed nothing, leave that out.",
+  "- Docs and comments describe the system as it is now, each detail in one place, and change with the behaviour they describe. A comment explains only what the code cannot show. History goes in commit messages. Write no report files unless asked.",
   "",
   "Backroom wrote this file when the first room was made for this project. It is the project's to edit; Backroom changes it only when you apply the current default from Settings → Agents file.",
   "",
