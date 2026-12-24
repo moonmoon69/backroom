@@ -195,7 +195,6 @@ export interface WebSocketLike {
 
 type RpcExit = { _tag: string; value?: unknown; cause?: unknown };
 
-/** What T3 says went wrong, from an RPC failure's cause (a list of failures, each with T3's error and its message). */
 /** The permission an HTTP 403 from T3 names (its EnvironmentScopeRequiredError), else null. */
 function requiredScopeOf(text: string): string | null {
   try {
@@ -245,13 +244,13 @@ function secretFailure(error: unknown): Error {
   return new T3Unavailable("T3 is not answering; the secret was not sent.");
 }
 
+/** What T3 says went wrong, from an RPC failure's cause (a list of failures, each with T3's error): its own words, else its tag. */
 function rpcFailure(cause: unknown): string {
   const failures = Array.isArray(cause) ? cause : [cause];
   for (const failure of failures) {
-    const error = (failure as { error?: { message?: unknown; detail?: unknown; _tag?: unknown } } | null)?.error;
-    if (typeof error?.message === "string" && error.message.length > 0) return error.message;
-    if (typeof error?.detail === "string" && error.detail.length > 0) return error.detail;
-    if (typeof error?._tag === "string") return error._tag;
+    const error = (failure as { error?: { message?: unknown; detail?: unknown; reason?: unknown; _tag?: unknown } } | null)?.error;
+    const words = [error?.message, error?.detail, error?.reason, error?._tag].find((text): text is string => typeof text === "string" && text.length > 0);
+    if (words) return words;
   }
   return JSON.stringify(cause ?? null).slice(0, 300);
 }

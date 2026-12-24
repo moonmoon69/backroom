@@ -722,6 +722,23 @@ test("a call T3 refuses for a permission Backroom's pairing lacks says, in one s
   adapter.close();
 });
 
+test("an update T3 refuses says why in T3's words, for T3 itself and for a harness", async () => {
+  // Both errors cross the wire as their tag and a reason, with no message.
+  const refusal = (rpcError: unknown) => () => {
+    throw Object.assign(new Error("refused"), { rpcError });
+  };
+  const { fetchImpl } = mockFetch(base);
+  const { Socket } = mockSocket({
+    "server.getConfig": () => ({ providers: [{ instanceId: "codex", driver: "codex", enabled: true, versionAdvisory: { status: "behind_latest", updateCommand: "codex update", canUpdate: true } }] }),
+    "server.updateServer": refusal({ _tag: "ServerSelfUpdateError", reason: "The running service launcher cannot update safely. Update manually on the server." }),
+    "server.updateProvider": refusal({ _tag: "ServerProviderUpdateError", provider: "codex", reason: "npm is not installed." }),
+  });
+  const adapter = new HttpT3Adapter({ baseUrl: "http://t3.local:3773", accessToken: "tok", fetchImpl, webSocketImpl: Socket });
+  await assert.rejects(adapter.updateServer({ targetVersion: "0.1.18", continueRunningThreads: false }), { message: "T3 refused server.updateServer: The running service launcher cannot update safely. Update manually on the server." });
+  await assert.rejects(adapter.updateHarness({ instanceId: "codex", driver: "codex" }), { message: "T3 refused server.updateProvider: npm is not installed." });
+  adapter.close();
+});
+
 test("a provider is turned on and off by upserting its instance, and the rest of a stored instance survives both", async () => {
   // T3 0.1.12 as the scratch T3 answered: the upsert replaces the stored instance whole, and getConfig shows the change.
   const stored: Record<string, Record<string, unknown>> = {
