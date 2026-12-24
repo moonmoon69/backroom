@@ -15,7 +15,7 @@ When Backroom runs on the machine where T3 runs as a service, it gets its own cr
 When Backroom runs elsewhere, or T3 runs without its service (the desktop app, a dev checkout), T3 hands out credentials through **one-time pairing links**:
 
 - **Headless server** (`t3 serve` or the installed service): run `t3 pair` on T3's machine. Its links hold every permission Backroom asks for.
-- **Desktop app:** open **Settings → Connections** and turn on **Network access** (the app restarts). Then create a pairing link on the same screen. On loopback only, the Desktop server runs under the `desktop-managed-local` auth policy and offers no pairing links. That is why Network access is required.
+- **Desktop app:** open **Settings → Sharing & access** and turn on **Network access** (the app restarts). Then create a pairing link on the same screen. On loopback only, the Desktop server runs under the `desktop-managed-local` auth policy and offers no pairing links. That is why Network access is required.
 
 Treat pairing links like passwords. They expire within minutes and work only once. Paste the link into the pairing panel: Backroom shows it in place of the rooms while it has no credential, and the **T3** status button in the overview's header opens it later. Or use the command line, then restart the service:
 
@@ -129,9 +129,9 @@ The page is rebuilt in place, so while the update runs, a page loaded then can f
 
 | Symptom | Cause and fix |
 | --- | --- |
-| Status says "not paired", and the pairing panel mentions `desktop-managed-local` | The Desktop server on loopback does not issue pairing links. Turn on Settings → Connections → Network access in T3 Code, then create a link. |
+| Status says "not paired", and the pairing panel mentions `desktop-managed-local` | The Desktop server on loopback does not issue pairing links. Turn on Settings → Sharing & access → Network access in T3 Code, then create a link. |
 | Pairing returns HTTP 4xx | Links are one-time and expire within minutes. Create a fresh one. |
-| Status says "pair Backroom again" | The stored token expired or was revoked in T3 (Settings → Connections → clients). On T3's machine, Backroom issues itself a new one within seconds. Elsewhere, pair again. Work not yet sent is untouched. |
+| Status says "pair Backroom again" | The stored token expired or was revoked in T3 (Settings → Sharing & access → clients). On T3's machine, Backroom issues itself a new one within seconds. Elsewhere, pair again. Work not yet sent is untouched. |
 | An update, the folder list or today's usage says "Backroom's pairing with T3 does not allow this" | The credential lacks the permission it names (see [When T3 refuses for a missing permission](#when-t3-refuses-for-a-missing-permission)). On T3's machine, Backroom replaces it at its next hourly check, or right away when you restart the service. Elsewhere, run `t3 pair` on T3's machine and paste the link into the T3 panel. |
 | The T3 button says "pair again soon" | The credential expires within 7 days, and nothing will renew it: Backroom runs on another machine, or without T3's CLI. Pair again with a link from `t3 pair`. |
 | The T3 button says "renewal failed" | Backroom could not renew its credential with T3's CLI. The T3 panel says why. It tries again every 5 minutes; the credential it has keeps working until it expires or T3 refuses it. Fix the cause, or pair by hand with a link from `t3 pair`. |

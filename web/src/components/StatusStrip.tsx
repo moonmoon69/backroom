@@ -125,7 +125,7 @@ export function PairingPanel({ status, onPaired, embedded }: Props) {
       ) : null}
       <p>
         On T3's machine Backroom pairs itself with T3's CLI. Otherwise run <code>t3 pair</code> where T3 runs, or in
-        T3 Code open <strong>Settings → Connections</strong>, enable <strong>Network access</strong> and create a
+        T3 Code open <strong>Settings → Sharing & access</strong>, enable <strong>Network access</strong> and create a
         pairing link, then paste the link here.
       </p>
       <p className="muted">

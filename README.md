@@ -21,7 +21,7 @@ Set it up on the computer where T3 runs ([Local setup](#local-setup)), or on a h
 
 - **Node 24 or newer**, with npm. The service runs TypeScript directly and keeps its data in Node's built-in `node:sqlite`, so only the page has a build step.
 - **git**, to clone Backroom and to read the members' folders.
-- **T3 Code 0.0.46 or newer**: the Desktop app, `t3 serve`, or T3's background service. Backroom speaks T3's orchestration protocol 2 and says so in the overview's header when a server is older. It is tested against T3 Code 0.1.8, the stable build `npx t3` installs, and 0.1.8-nightly.20261107.4314 on a headless Ubuntu box.
+- **T3 Code 0.0.46 or newer**: the Desktop app, `t3 serve`, or T3's background service. Backroom speaks T3's orchestration protocol 2 and says so in the overview's header when a server is older. We recommend T3's stable release, which `npx t3` installs, over a nightly: a nightly can change what Backroom calls before Backroom follows, and once T3 has upgraded its database on a nightly it cannot go back to stable until a later stable release catches up. Backroom is tested against T3 Code 0.1.17, a stable release, on a headless Ubuntu box.
 - **The harnesses you want in rooms** (Claude, Codex, Cursor, Grok, OpenCode, and others), installed and signed in where T3 runs. Backroom reaches them only through T3.
 - For the optional shared browsers: Google Chrome or Chromium, and on a Linux box without a desktop `xvfb`, `x11vnc`, `websockify` and `novnc`.
 
@@ -31,7 +31,7 @@ In this tutorial we run Backroom on the computer where T3 Code runs, pair it wit
 
 1. Check that T3 Code is installed and running, so that it hands out pairing links. Do one of these:
 
-   - In **T3 Code Desktop**, open **Settings → Connections** and turn on **Network access**. The app restarts. Without Network access the Desktop app offers no pairing links.
+   - In **T3 Code Desktop**, open **Settings → Sharing & access** and turn on **Network access**. The app restarts. Without Network access the Desktop app offers no pairing links.
    - Without the Desktop app, run `npx t3 serve` in a terminal of its own and leave it running. `npx` fetches T3 Code first when it is not installed yet.
 
    T3 writes its address to `~/.t3/userdata/server-runtime.json` while it runs, and Backroom reads it from there. Check that the file names T3's origin:
@@ -74,7 +74,7 @@ In this tutorial we run Backroom on the computer where T3 Code runs, pair it wit
 
    Open <http://127.0.0.1:4400>. If the first line ends `renewed by Backroom with T3's CLI`, T3 runs as a service on this computer, and Backroom pairs itself within seconds. Skip to step 5.
 
-4. Pair Backroom with T3. In T3 Code Desktop, create a pairing link on the same **Settings → Connections** screen. With `t3 serve`, run `npx t3 pair` in another terminal, which prints the link. A link works once and expires within minutes, so treat it like a password. The page shows its pairing panel in place of the rooms: paste the link there.
+4. Pair Backroom with T3. In T3 Code Desktop, create a pairing link on the same **Settings → Sharing & access** screen. With `t3 serve`, run `npx t3 pair` in another terminal, which prints the link. A link works once and expires within minutes, so treat it like a password. The page shows its pairing panel in place of the rooms: paste the link there.
 
    ![The pairing panel of a Backroom that holds no credential: not paired, T3's address, and a field for the pairing link](assets/readme/pairing.png)
 

@@ -60,7 +60,7 @@ try {
   if (!session.authenticated) {
     if (!session.bootstrapMethods.includes("one-time-token")) {
       console.log(
-        "NOTE this server does not offer one-time-token pairing. For the Desktop app: Settings → Connections → enable Network access, " +
+        "NOTE this server does not offer one-time-token pairing. For the Desktop app: Settings → Sharing & access → enable Network access, " +
           "then create a pairing link. Or run `t3 serve` / `t3 service install` and `t3 pair`.",
       );
     } else {
