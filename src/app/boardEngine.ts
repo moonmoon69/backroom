@@ -18,7 +18,7 @@ import { contextPhrase, type ContextMeter } from "../domain/contextMeter.ts";
 import type { MemberState } from "../domain/memberState.ts";
 import { roomForKey } from "../browser/catalog.ts";
 import { roomStateSection } from "../briefing/assemble.ts";
-import { deliveredInputs, inputTree } from "../engine/index.ts";
+import { deliveredInputs, eventById, inputTree } from "../engine/index.ts";
 import type { ClaimOutcome, Principal, Projection, Request, RoomEvent, Run } from "../engine/index.ts";
 import { FOLLOW_UP, HostRefusal, MEMBERS_DO_NOT_POST, backroomRequest, type EngineHost } from "../runtime/index.ts";
 import { BOARD_PAGE_CHARS, BoardError, threadOutcome, type RetiredThread } from "./board.ts";
@@ -231,7 +231,7 @@ export class BoardEngine {
 
   /** The number of the post that made a request: its `request` event's sequence. */
   private number(p: Projection, requestId: string): number | null {
-    return p.events.find((e) => e.data.kind === "request" && e.data.request.id === requestId)?.seq ?? null;
+    return eventById(p, requestId)?.seq ?? null;
   }
 
   private label(p: Projection, requestId: string): string {
@@ -502,19 +502,21 @@ export class BoardEngine {
     const listed = p.events.filter((e) => e.seq > after && (all || isPost(e)));
     const posts = listed.filter(isPost).length;
     if (listed.length === 0) return after > 0 ? `No posts after #${after}.` : "The board is empty.";
-    const lines = listed.map((e) => (isPost(e) ? this.line(c, p, e) : `#${e.seq}  (${recordLine(e)})`));
+    // Each name is read from the database once, not once per post.
+    const names = new Map<Principal, string>();
+    const name = (x: Principal) => names.get(x) ?? names.set(x, this.name(x)).get(x)!;
+    const lines = listed.map((e) => (isPost(e) ? this.line(p, e, name) : `#${e.seq}  (${recordLine(e)})`));
     return [`Board of "${c.room.title}": ${plural(posts, "post")}${after > 0 ? ` after #${after}` : ""}. Read one with: read <number>`, ...lines].join("\n");
   }
 
   /** One post as the index lists it: number, kind, from → to, what it is about and its state, size. */
-  private line(c: Caller, p: Projection, e: RoomEvent): string {
-    const { from, to, about } = this.parties(c, p, e);
+  private line(p: Projection, e: RoomEvent, name: (x: Principal) => string): string {
+    const { from, to, about } = this.parties(p, e, name);
     const text = bodyOf(e);
     return `#${e.seq}  ${describe(e).kind}  ${from}${to ? ` → ${to}` : ""}${about ? ` · ${about}` : ""} · ${text.length.toLocaleString("en-US")} chars`;
   }
 
-  private parties(c: Caller, p: Projection, e: RoomEvent): { from: string; to: string; about: string } {
-    const name = (x: Principal) => this.name(x);
+  private parties(p: Projection, e: RoomEvent, name = (x: Principal) => this.name(x)): { from: string; to: string; about: string } {
     const names = (xs: readonly Principal[]) => xs.map(name).join(" ");
     // Backroom's request that journals from before B1 hold in the user's name is Backroom's, and so is the answer it got.
     const asker = (requestId: string, principal: Principal) => (principal === "$user" && backroomRequest({ id: requestId, returnTo: principal }) ? "Backroom (in the user's name)" : name(principal));
@@ -522,7 +524,7 @@ export class BoardEngine {
     switch (d.kind) {
       case "request": {
         const q = p.requests.get(d.request.id);
-        const answer = q?.answerId ? p.events.find((x) => x.id === q.answerId) : undefined;
+        const answer = q?.answerId ? eventById(p, q.answerId) : undefined;
         const state = q?.state === "answered" ? `answered${answer ? ` by #${answer.seq}` : ""}` : (q?.state ?? "open");
         return { from: asker(d.request.id, d.author), to: name(d.request.owner), about: [d.request.parentId ? `under ${this.label(p, d.request.parentId)}` : "", state].filter(Boolean).join(" · ") };
       }
@@ -548,7 +550,7 @@ export class BoardEngine {
       case "transfer":
         return { from: name(d.oldSeatId), to: name(d.newSeatId), about: `${plural(d.owned.length, "owned request")}, ${plural(d.awaited.length, "awaited answer")}` };
       case "delivery.blocked":
-        return { from: "Backroom", to: name(d.seatId), about: `#${p.events.find((x) => x.id === d.eventId)?.seq ?? "?"} needs ${d.requiredBytes.toLocaleString("en-US")} bytes` };
+        return { from: "Backroom", to: name(d.seatId), about: `#${eventById(p, d.eventId)?.seq ?? "?"} needs ${d.requiredBytes.toLocaleString("en-US")} bytes` };
       default:
         return { from: "", to: "", about: "" };
     }
@@ -565,7 +567,7 @@ export class BoardEngine {
       const n = this.parseNumber(arg, "a post");
       const e = this.postAt(p, n);
       if (!e) throw new BoardError(`rooms-board: this room has no post #${n}.`, 404);
-      const { from, to, about } = this.parties(c, p, e);
+      const { from, to, about } = this.parties(p, e);
       const text = this.words(p, bodyOf(e));
       const pages = Math.max(1, Math.ceil(text.length / BOARD_PAGE_CHARS));
       if (page > pages) throw new BoardError(`rooms-board: post #${n} has ${plural(pages, "page")}.`);

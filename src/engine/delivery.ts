@@ -25,7 +25,8 @@ export function inputFor(event: RoomEvent, seatId: Principal): Input | null {
 }
 
 export function unread(p: Projection, seatId: string, after = p.seats.get(seatId)?.cursor ?? 0): Input[] {
-  return p.events.filter((e) => e.seq > after).flatMap((e) => {
+  // An event's seq is its place in the journal, from 1.
+  return p.events.slice(after).flatMap((e) => {
     const input = inputFor(e, seatId);
     return input && deliveryDisposition(p, e, seatId) === "pending" ? [input] : [];
   });
@@ -33,15 +34,13 @@ export function unread(p: Projection, seatId: string, after = p.seats.get(seatId
 /** Explicit delivery classifications come from cursor/transfer events, never mutable flags. */
 export function deliveryDisposition(p: Projection, event: RoomEvent, seatId: string): "context" | "pending" | "delivered" | "transferred" | "undeliverable" {
   if (!inputFor(event, seatId)) return "context";
-  if (event.seq <= (p.seats.get(seatId)?.cursor ?? 0)) return "delivered";
+  const seat = p.seats.get(seatId);
+  if (event.seq <= (seat?.cursor ?? 0)) return "delivered";
+  // A retired seat is never woken again: what it was not delivered went to the seat a transfer named, or to nobody.
+  if (seat?.status !== "retired") return "pending";
   const transfer = p.events.find((e) => e.data.kind === "transfer" && e.data.oldSeatId === seatId);
-  if (transfer?.data.kind === "transfer") {
-    if (inputTree(transfer.data.inherited).some((i) => i.eventId === event.id)) return "transferred";
-    if (event.seq > transfer.data.cutoff) return "undeliverable";
-  }
-  // A retired seat is never woken again: nothing it was not delivered is pending (a transferred seat's is handled above).
-  if (p.seats.get(seatId)?.status === "retired") return "undeliverable";
-  return "pending";
+  const inherited = transfer?.data.kind === "transfer" ? inputTree(transfer.data.inherited) : [];
+  return inherited.some((i) => i.eventId === event.id) ? "transferred" : "undeliverable";
 }
 export function openRequests(p: Projection, seatId: string): RequestContext[] {
   return [...p.requests.values()].filter((r) => r.owner === seatId && r.state === "open").map((r) => ({

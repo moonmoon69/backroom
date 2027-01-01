@@ -75,6 +75,8 @@ export function journalHistory(p: Projection): History {
   if (!h) { h = emptyHistory(); histories.set(p, h); for (const e of p.events) rememberEvent(p, e); }
   return h;
 }
+/** One event by its ID. A request's ID is its event's. */
+export function eventById(p: Projection, id: string): RoomEvent | undefined { return journalHistory(p).events.get(id); }
 export function rememberEvent(p: Projection, event: RoomEvent): void {
   const h = journalHistory(p);
   if (h.events.has(event.id)) throw new Error("invalid event order or identity");
