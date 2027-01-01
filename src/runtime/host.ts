@@ -45,7 +45,7 @@ import { randomUUID } from "node:crypto";
 import type { T3Adapter, T3Run, T3ShellChange, T3ThreadDetail, T3ThreadShell, T3TurnItem } from "../adapter/types.ts";
 import { T3CommandRejected, T3OutcomeUnknown, T3Unavailable, isContinuation, isPullRequestWatch, isRunActive, latestExecutedRun, openRequests, runForMessage, type T3PullRequestChecks } from "../adapter/types.ts";
 import type { ModelSelection } from "../domain/types.ts";
-import { blockedNoticed, checksCause, deliveredInputs, inputTree, unread } from "../engine/index.ts";
+import { blockedNoticed, checksCause, deliveredInputs, eventById, inputTree, unread } from "../engine/index.ts";
 import type { Command, CommitReceipt, Disposition, EngineStore, Projection, Run } from "../engine/index.ts";
 import { KEEP_ALIVE_LINE } from "../briefing/envelope.ts";
 import { attachImages, brief, reachesStanding, seatStanding, type BriefingSource } from "./render.ts";
@@ -851,7 +851,7 @@ export class EngineHost {
     }
     const ordinals = new Map(detail.runs.map((r) => [r.id, r.ordinal]));
     // Imports are deduplicated by their journal event ID, whoever authored them: the author can change with seat states.
-    const imported = new Set(p.events.map((e) => e.id));
+    const imported = (id: string) => eventById(p, id) !== undefined;
     let done = true;
     for (const m of detail.messages) {
       if (m.role !== "user" || hostMessages.has(m.id) || m.runId === null || (ordinals.get(m.runId) ?? -1) < baseline) continue;
@@ -861,7 +861,7 @@ export class EngineHost {
       if (isContinuation(m)) continue;
       if (!m.text.trim() && m.attachments.length === 0) continue;
       const id = `t3msg:${seat.threadId}:${m.id}`;
-      if (imported.has(id)) continue;
+      if (imported(id)) continue;
       const pictures = m.attachments.length ? `\n[${m.attachments.length} attachment(s) in T3]` : "";
       let author = "$user";
       let body = `${m.text.trim()}${pictures}`;
@@ -895,7 +895,7 @@ export class EngineHost {
     for (const t3Run of runs) {
       p = this.project(roomId);
       const id = `t3run:${seat.threadId}:${t3Run.id}`;
-      if (imported.has(id) || imported.has(`${KEEP_ALIVE_REPLY}${id}`)) continue;
+      if (imported(id) || imported(`${KEEP_ALIVE_REPLY}${id}`)) continue;
       const final = finalMessage(detail, t3Run.id);
       if (final.streaming) {
         done = false;

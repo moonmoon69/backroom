@@ -27,13 +27,24 @@ export function allowedIds(p: Projection, run: Run): Set<string> {
   return new Set([...contexts.map((r) => r.id), ...inputTree(deliveredInputs(p, run.id)).flatMap((i) => i.requestIds)]);
 }
 
-export function eventSeq(p: Projection, predicate: (e: RoomEvent) => boolean): number | null {
-  return p.events.find(predicate)?.seq ?? null;
+/**
+ * A reading of the whole journal, made once until the journal grows: a busy room's holds tens of thousands of events,
+ * and the host asks for each seat on every tick. What it returns is shared: callers only read it.
+ */
+export function oncePerHead<T>(read: (p: Projection) => T): (p: Projection) => T {
+  const kept = new WeakMap<Projection, { head: number; value: T }>();
+  return (p) => {
+    const known = kept.get(p);
+    if (known?.head === p.events.length) return known.value;
+    const value = read(p);
+    kept.set(p, { head: p.events.length, value });
+    return value;
+  };
 }
 
 /** Where a run's reservation sits in the log; marks made after it are marks made during the run. */
 export function reservedSeq(p: Projection, runId: string): number {
-  return eventSeq(p, (e) => e.data.kind === "run.prepared" && e.data.run.id === runId) ?? 0;
+  return runRecords(p).get(runId)?.reservedSeq ?? 0;
 }
 
 /** §1: a final answers the open requests its run was given: requests, corrections, retries and handovers. */
@@ -108,28 +119,27 @@ export function openOwned(p: Projection, ids: readonly string[], seatId: string)
 export interface Dispatch { dispatch: string; text: string; images: Array<{ eventId: string; names: string[] }>; held: SeatStanding | null }
 
 export function frozenDispatch(p: Projection, runId: string): Dispatch | null {
-  for (const e of p.events) {
-    if (e.data.kind !== "run.phase" || e.data.runId !== runId || e.data.phase !== "sending") continue;
-    return JSON.parse(e.data.evidence) as Dispatch;
-  }
-  return null;
+  const frozen = runRecords(p).get(runId)?.frozen;
+  return frozen ? (JSON.parse(frozen) as Dispatch) : null;
 }
 
-/** Per host run, in one pass over the journal: the T3 run it was matched to (accepted, with T3's ordinal) and what its sending froze. */
-export function runRecords(p: Projection): Map<string, { reservedSeq: number; seatId: string; t3: { id: string; ordinal: number } | null; frozen: Dispatch | null }> {
-  const records = new Map<string, { reservedSeq: number; seatId: string; t3: { id: string; ordinal: number } | null; frozen: Dispatch | null }>();
+export interface RunRecord { reservedSeq: number; seatId: string; t3: { id: string; ordinal: number } | null; frozen: string | null }
+
+/** Per host run, in one pass over the journal: the T3 run it was matched to (accepted, with T3's ordinal) and what its sending froze (a Dispatch, as written). */
+export const runRecords = oncePerHead((p): ReadonlyMap<string, RunRecord> => {
+  const records = new Map<string, RunRecord>();
   for (const e of p.events) {
     const d = e.data;
     if (d.kind === "run.prepared") records.set(d.run.id, { reservedSeq: e.seq, seatId: d.run.seatId, t3: null, frozen: null });
     if (d.kind !== "run.phase") continue;
     const record = records.get(d.runId);
     if (!record) continue;
-    if (d.phase === "sending") record.frozen = JSON.parse(d.evidence) as Dispatch;
+    if (d.phase === "sending") record.frozen ??= d.evidence;
     const ordinal = d.phase === "accepted" && d.providerRunId ? /ordinal:(\d+)/.exec(d.evidence) : null;
     if (ordinal) record.t3 = { id: d.providerRunId!, ordinal: Number(ordinal[1]) };
   }
   return records;
-}
+});
 
 /**
  * The requests a seat's turn that answers nothing follows up on: those its latest answer closed, else those its latest
@@ -152,7 +162,7 @@ export interface DeferredCancel { requestId: string; cancelId: string; actor: st
 
 export const DEFERRED_CANCEL = "cancel-deferred:";
 
-export function deferredCancels(p: Projection): DeferredCancel[] {
+export const deferredCancels = oncePerHead((p): readonly DeferredCancel[] => {
   const out: DeferredCancel[] = [];
   for (const e of p.events) {
     if (e.data.kind !== "note" || !e.id.startsWith(DEFERRED_CANCEL)) continue;
@@ -160,11 +170,14 @@ export function deferredCancels(p: Projection): DeferredCancel[] {
     out.push({ requestId, cancelId, actor: e.data.author, noteSeq: e.seq });
   }
   return out;
-}
+});
 
 export function committed(p: Projection, actor: string, id: string): boolean {
   return p.commandKeys.has(JSON.stringify([actor, id]));
 }
+
+/** What decides whether a cancel stops a run: applied cancels, ends, and messages a running turn took. */
+const cancelsAndEnds = oncePerHead((p): readonly RoomEvent[] => p.events.filter(({ data: d }) => (d.kind === "cancel" && d.applied) || d.kind === "run.ended" || d.kind === "sync.confirmed"));
 
 /**
  * §6: the cancel that stops a run, if any: applied to a request of the run's seat while the run was live (after its
@@ -179,7 +192,7 @@ export function stoppingCancel(p: Projection, run: Run): string | null {
   const asked = (inputs: readonly Input[]) => inputTree(inputs).filter((i) => TARGETING.has(i.intent)).flatMap((i) => i.requestIds).filter((id) => p.requests.get(id)?.owner === run.seatId);
   const work = new Set(asked(run.envelope.inputs));
   const cancelled = new Set<string>();
-  for (const e of p.events) {
+  for (const e of cancelsAndEnds(p)) {
     const d = e.data;
     if (d.kind === "cancel" && d.applied) cancelled.add(d.requestId);
     if (e.seq <= from) continue;

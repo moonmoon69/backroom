@@ -14,7 +14,7 @@
 import type { Input, Projection, Run, SyncReceipt } from "../engine/index.ts";
 import type { T3ThreadDetail, T3TurnItem } from "../adapter/types.ts";
 import { deliveredInputs, inputTree } from "../engine/index.ts";
-import { TARGETING, backroomRequest, deferredCancels, keepAliveRun, runRecords, reservedSeq } from "./work.ts";
+import { TARGETING, backroomRequest, deferredCancels, keepAliveRun, oncePerHead, runRecords, reservedSeq } from "./work.ts";
 
 const RECEIPT = "t3steer:";
 /** The inputs a person sends: they go into a running turn. Results, follow-ups, notices and keep-alives ride along. */
@@ -91,19 +91,24 @@ export interface SteerOffer {
   messageId: string;
 }
 
-/** Every message offered to the seat's runs, oldest first. */
-export function steerOffers(p: Projection, seatId: string): SteerOffer[] {
-  const out: SteerOffer[] = [];
+const offersBySeat = oncePerHead((p): ReadonlyMap<string, readonly SteerOffer[]> => {
+  const out = new Map<string, SteerOffer[]>();
   for (const e of p.events) {
     const d = e.data;
     if (d.kind !== "sync.offered") continue;
     const ids = steerIds(d.receipt.id);
     const run = p.runs.get(d.runId);
-    if (!ids || !run || run.seatId !== seatId) continue;
+    if (!ids || !run) continue;
     // The run's copy: confirming it marks it there.
-    out.push({ runId: run.id, seatId, receipt: run.receipts.find((r) => r.id === d.receipt.id) ?? d.receipt, ...ids });
+    const offer = { runId: run.id, seatId: run.seatId, receipt: run.receipts.find((r) => r.id === d.receipt.id) ?? d.receipt, ...ids };
+    (out.get(run.seatId) ?? out.set(run.seatId, []).get(run.seatId)!).push(offer);
   }
   return out;
+});
+
+/** Every message offered to the seat's runs, oldest first. */
+export function steerOffers(p: Projection, seatId: string): readonly SteerOffer[] {
+  return offersBySeat(p).get(seatId) ?? [];
 }
 
 /** The T3 message IDs of every message offered on the seat's runs: T3 has them as user messages, but they are the board's. */
