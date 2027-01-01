@@ -9,6 +9,7 @@ import { EngineStore, eventById, fold } from "../../src/engine/index.ts";
 import type { Projection } from "../../src/engine/index.ts";
 import { ProjectionOverlay, projectionMaps } from "../../src/engine/incremental.ts";
 import { applyEvent } from "../../src/engine/fold.ts";
+import { frozenDispatch } from "../../src/runtime/work.ts";
 import { DiskRoom } from "./store-fixture.ts";
 
 /** A room with one of everything a snapshot holds: requests with a correction, a run with a confirmed sync, a subscription. */
@@ -200,5 +201,22 @@ test("an event looked up by its ID is one the projection holds: not a later laye
     (own.events as unknown[]).pop();
     assert.equal(eventById(own, last.id), undefined);
     assert.equal(eventById(own, "no such event"), undefined);
+  } finally { r.cleanup(); }
+});
+
+test("a reading of the journal kept for a snapshot is never served for a copy its owner edits", () => {
+  const r = new DiskRoom();
+  try {
+    r.request("A");
+    const run = r.reserve("W", false);
+    const sent = (text: string) => JSON.stringify({ dispatch: run.dispatchCommandId, text, images: [], held: null });
+    r.add({ type: "phase", actor: "$system", runId: run.id, phase: "sending", evidence: sent("as sent") });
+    assert.equal(frozenDispatch(r.store.snapshot(r.room), run.id)?.text, "as sent");
+    const own = r.store.project(r.room);
+    assert.equal(frozenDispatch(own, run.id)?.text, "as sent");
+    const data = own.events.at(-1)!.data as { evidence: string };
+    data.evidence = sent("edited");
+    assert.equal(frozenDispatch(own, run.id)?.text, "edited");
+    assert.equal(frozenDispatch(r.store.snapshot(r.room), run.id)?.text, "as sent");
   } finally { r.cleanup(); }
 });

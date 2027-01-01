@@ -28,17 +28,17 @@ export function allowedIds(p: Projection, run: Run): Set<string> {
 }
 
 /**
- * A reading of the whole journal, made once until the journal grows: a busy room's holds tens of thousands of events,
- * and the host asks for each seat on every tick. What it returns is shared: callers only read it.
+ * A reading of the whole journal, made once per snapshot: a busy room's holds tens of thousands of events, and the host
+ * asks for each seat on every tick. A snapshot never changes (EngineStore.snapshot); any other projection is read anew.
+ * What a reading returns is shared: callers only read it.
  */
-export function oncePerHead<T>(read: (p: Projection) => T): (p: Projection) => T {
-  const kept = new WeakMap<Projection, { head: number; value: T }>();
+export function oncePerSnapshot<T>(read: (p: Projection) => T): (p: Projection) => T {
+  const kept = new WeakMap<Projection, { value: T }>();
   return (p) => {
-    const known = kept.get(p);
-    if (known?.head === p.events.length) return known.value;
-    const value = read(p);
-    kept.set(p, { head: p.events.length, value });
-    return value;
+    if (!Object.isFrozen(p)) return read(p);
+    const known = kept.get(p) ?? { value: read(p) };
+    kept.set(p, known);
+    return known.value;
   };
 }
 
@@ -126,7 +126,7 @@ export function frozenDispatch(p: Projection, runId: string): Dispatch | null {
 export interface RunRecord { reservedSeq: number; seatId: string; t3: { id: string; ordinal: number } | null; frozen: string | null }
 
 /** Per host run, in one pass over the journal: the T3 run it was matched to (accepted, with T3's ordinal) and what its sending froze (a Dispatch, as written). */
-export const runRecords = oncePerHead((p): ReadonlyMap<string, RunRecord> => {
+export const runRecords = oncePerSnapshot((p): ReadonlyMap<string, RunRecord> => {
   const records = new Map<string, RunRecord>();
   for (const e of p.events) {
     const d = e.data;
@@ -162,7 +162,7 @@ export interface DeferredCancel { requestId: string; cancelId: string; actor: st
 
 export const DEFERRED_CANCEL = "cancel-deferred:";
 
-export const deferredCancels = oncePerHead((p): readonly DeferredCancel[] => {
+export const deferredCancels = oncePerSnapshot((p): readonly DeferredCancel[] => {
   const out: DeferredCancel[] = [];
   for (const e of p.events) {
     if (e.data.kind !== "note" || !e.id.startsWith(DEFERRED_CANCEL)) continue;
@@ -177,7 +177,7 @@ export function committed(p: Projection, actor: string, id: string): boolean {
 }
 
 /** What decides whether a cancel stops a run: applied cancels, ends, and messages a running turn took. */
-const cancelsAndEnds = oncePerHead((p): readonly RoomEvent[] => p.events.filter(({ data: d }) => (d.kind === "cancel" && d.applied) || d.kind === "run.ended" || d.kind === "sync.confirmed"));
+const cancelsAndEnds = oncePerSnapshot((p): readonly RoomEvent[] => p.events.filter(({ data: d }) => (d.kind === "cancel" && d.applied) || d.kind === "run.ended" || d.kind === "sync.confirmed"));
 
 /**
  * §6: the cancel that stops a run, if any: applied to a request of the run's seat while the run was live (after its

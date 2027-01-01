@@ -34,7 +34,7 @@ import { deliveredInputs, inputTree, unread } from "../engine/index.ts";
 import type { Activity, Projection, RoomEvent, Run } from "../engine/index.ts";
 import { KEEP_ALIVE_REPLY, backroomRequest, finalTargets } from "../runtime/index.ts";
 import { withoutStatusLine } from "../runtime/status.ts";
-import { frozenDispatch, oncePerHead } from "../runtime/work.ts";
+import { frozenDispatch, oncePerSnapshot } from "../runtime/work.ts";
 import type { ThreadCosts } from "../usage/threadCosts.ts";
 
 // ---------------- times from T3 ----------------
@@ -254,7 +254,7 @@ function t3RunKey(id: string, threads: readonly string[]): { threadId: string; r
 }
 
 /** The EngineTime rule (src/domain/engineView.ts): each event's T3 anchor, by the command it came from. */
-export const anchorsOf = oncePerHead((p): ReadonlyMap<number, Anchor> => {
+export const anchorsOf = oncePerSnapshot((p): ReadonlyMap<number, Anchor> => {
   const threads = [...new Set([...p.seats.values()].map((s) => s.threadId))].sort((a, b) => b.length - a.length);
   const t3 = t3RunIds(p);
   const hostRun = (runId: string, field: "requestedAt" | "startedAt" | "completedAt"): Anchor | null => {
@@ -323,7 +323,7 @@ export function postKind(event: RoomEvent): EnginePostKind | null {
  * none when T3 never recorded it), and the follow-up or note a T3 turn the room did not start was imported as (its own
  * `t3run:` key). One post per T3 run: the first wins.
  */
-export const turnPosts = oncePerHead((p): ReadonlyMap<string, { threadId: string; t3RunId: string | null }> => {
+export const turnPosts = oncePerSnapshot((p): ReadonlyMap<string, { threadId: string; t3RunId: string | null }> => {
   const threads = [...new Set([...p.seats.values()].map((s) => s.threadId))].sort((a, b) => b.length - a.length);
   const t3 = t3RunIds(p);
   const out = new Map<string, { threadId: string; t3RunId: string | null }>();

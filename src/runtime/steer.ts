@@ -14,7 +14,7 @@
 import type { Input, Projection, Run, SyncReceipt } from "../engine/index.ts";
 import type { T3ThreadDetail, T3TurnItem } from "../adapter/types.ts";
 import { deliveredInputs, inputTree } from "../engine/index.ts";
-import { TARGETING, backroomRequest, deferredCancels, keepAliveRun, oncePerHead, runRecords, reservedSeq } from "./work.ts";
+import { TARGETING, backroomRequest, deferredCancels, keepAliveRun, oncePerSnapshot, runRecords, reservedSeq } from "./work.ts";
 
 const RECEIPT = "t3steer:";
 /** The inputs a person sends: they go into a running turn. Results, follow-ups, notices and keep-alives ride along. */
@@ -91,7 +91,7 @@ export interface SteerOffer {
   messageId: string;
 }
 
-const offersBySeat = oncePerHead((p): ReadonlyMap<string, readonly SteerOffer[]> => {
+const offersBySeat = oncePerSnapshot((p): ReadonlyMap<string, readonly SteerOffer[]> => {
   const out = new Map<string, SteerOffer[]>();
   for (const e of p.events) {
     const d = e.data;
