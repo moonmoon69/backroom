@@ -75,8 +75,12 @@ export function journalHistory(p: Projection): History {
   if (!h) { h = emptyHistory(); histories.set(p, h); for (const e of p.events) rememberEvent(p, e); }
   return h;
 }
-/** One event by its ID. A request's ID is its event's. */
-export function eventById(p: Projection, id: string): RoomEvent | undefined { return journalHistory(p).events.get(id); }
+/** One event of this projection's journal by its ID; a request's ID is its event's. The index can run past a layer's own end. */
+export function eventById(p: Projection, id: string): RoomEvent | undefined {
+  const seq = journalHistory(p).events.get(id)?.seq;
+  const event = seq === undefined ? undefined : p.events[seq - 1];
+  return event?.id === id ? event : undefined;
+}
 export function rememberEvent(p: Projection, event: RoomEvent): void {
   const h = journalHistory(p);
   if (h.events.has(event.id)) throw new Error("invalid event order or identity");

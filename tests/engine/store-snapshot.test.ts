@@ -5,9 +5,10 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EngineStore, fold } from "../../src/engine/index.ts";
+import { EngineStore, eventById, fold } from "../../src/engine/index.ts";
 import type { Projection } from "../../src/engine/index.ts";
-import { projectionMaps } from "../../src/engine/incremental.ts";
+import { ProjectionOverlay, projectionMaps } from "../../src/engine/incremental.ts";
+import { applyEvent } from "../../src/engine/fold.ts";
 import { DiskRoom } from "./store-fixture.ts";
 
 /** A room with one of everything a snapshot holds: requests with a correction, a run with a confirmed sync, a subscription. */
@@ -177,5 +178,27 @@ test("snapshot: a rebuild replaces it", () => {
     assert.notEqual(after, before);
     assert.deepEqual(plain(after), plain(before));
     r.parity();
+  } finally { r.cleanup(); }
+});
+
+test("an event looked up by its ID is one the projection holds: not a later layer's, and not one its owner dropped", () => {
+  const { r } = busy();
+  try {
+    const events = [...r.store.snapshot(r.room).events], last = events.at(-1)!;
+    const overlay = new ProjectionOverlay(fold(events.slice(0, -1)));
+    const earlier = overlay.p;
+    overlay.nextLayer();
+    overlay.events.push(last);
+    applyEvent(overlay.p, last);
+    assert.equal(eventById(overlay.p, last.id)?.seq, last.seq);
+    assert.equal(eventById(earlier, last.id), undefined);
+    overlay.publish();
+    assert.equal(eventById(earlier, last.id), undefined, "nor once the later layer is published");
+
+    const own = r.store.project(r.room);
+    assert.equal(eventById(own, last.id)?.id, last.id);
+    (own.events as unknown[]).pop();
+    assert.equal(eventById(own, last.id), undefined);
+    assert.equal(eventById(own, "no such event"), undefined);
   } finally { r.cleanup(); }
 });
