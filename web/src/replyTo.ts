@@ -1,4 +1,4 @@
-import type { EngineClaim, EnginePost, EngineRequestView, EngineRunView } from "./types.ts";
+import type { EngineClaim, EnginePost, EngineRequestView } from "./types.ts";
 import { isPausedNotice } from "../../src/domain/usageLimit.ts";
 
 /**
@@ -54,15 +54,6 @@ export function backroomRequest(q: Pick<EngineRequestView, "id" | "returnTo">): 
 /** A note Backroom wrote in the user's name (a reseat called off): the user's own notes come from T3, or are notes to the room from before N1. */
 export function backroomNote(post: Pick<EnginePost, "author" | "kind" | "note">): boolean {
   return post.author === "$user" && post.kind === "note" && post.note?.source === "post" && !post.note.room;
-}
-
-/**
- * Whether a run that was already running took this request into its turn (T3 took it mid-turn, M1): a run delivered it,
- * and that run was reserved before it was posted. A message to an idle member starts a turn of its own, and one T3 ran
- * after the running turn had ended is adopted by a run reserved after it: neither went into a running turn.
- */
-export function intoRunningTurn(post: Pick<EnginePost, "seq">, runs: ReadonlyArray<Pick<EngineRunView, "inputs" | "reservedSeq">>): boolean {
-  return runs.some((run) => run.reservedSeq < post.seq && run.inputs.includes(post.seq));
 }
 
 /** One piece of the tag: words, or a board number to reveal. */

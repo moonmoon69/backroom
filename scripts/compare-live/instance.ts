@@ -335,7 +335,7 @@ export function engineQuiet(snapshot: EngineRoomSnapshot): InstanceQuiet {
     pending.push(`unread:${snapshot.counts.unread}${seats.length ? `(${seats.join(",")})` : ""}`);
   }
   if (snapshot.counts.unresolvedRuns > 0) {
-    const runs = snapshot.runs.filter((r) => r.phase !== "terminal").map((r) => `@${alias.get(r.seatId)}:${r.phase}`);
+    const runs = snapshot.runs.map((r) => `@${alias.get(r.seatId)}:${r.phase}`);
     pending.push(`unresolvedRuns:${snapshot.counts.unresolvedRuns}${runs.length ? `(${runs.join(",")})` : ""}`);
   }
   for (const request of snapshot.nativeRequests) pending.push(`native:${request.kind}:${request.requestId}`);
@@ -485,7 +485,10 @@ export class EngineInstance extends HttpInstance implements InstanceDriver {
 
   async roomRecord(roomId: string): Promise<Record<string, unknown>> {
     const snapshot = await this.snapshot(roomId);
-    const runs = await Promise.all(snapshot.runs.map((run) => this.run(roomId, run.id)));
+    // The snapshot lists the runs that have not ended; its posts name the others.
+    const ids = new Set([...snapshot.runs.map((run) => run.id), ...snapshot.posts.flatMap((post) => post.output?.runId ?? post.notice?.runId ?? [])]);
+    if (ids.size !== snapshot.counts.runs) throw new Error(`room ${roomId} had ${snapshot.counts.runs} runs, and its snapshot names ${ids.size}`);
+    const runs = await Promise.all([...ids].map((id) => this.run(roomId, id)));
     return { ...snapshot, runs };
   }
 }

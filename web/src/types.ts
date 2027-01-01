@@ -144,6 +144,8 @@ export interface EnginePost extends EngineTime {
     state: "open" | "answered" | "cancelled";
     answer: { seq: number; number: number } | null;
     corrections: number;
+    /** A run already going took it into its turn; not one that started a turn of its own. */
+    intoTurn: boolean;
     /** The user message it came from: its requests share `id` (one message), with its images. Null for a member's request. */
     message: { id: string; index: number; attachmentIds: string[] } | null;
   };
@@ -179,7 +181,9 @@ export interface EnginePost extends EngineTime {
 export interface EngineNoticeState {
   /** keep-alive: Backroom woke an idle seat while work it waits on is in flight; it needs nobody. */
   intent: "error" | "attention" | "keep-alive";
+  /** The failed run, when the notice is about one, and its seat. */
   runId: string | null;
+  seatId: string | null;
   /** The run the user can retry from here (failed, not retried, its seat not retired, one of its requests still open, not woken by a cancel alone). */
   retryRunId: string | null;
   retried: boolean;
@@ -520,6 +524,7 @@ export interface RoomSnapshot {
   earlier: boolean;
   /** Every open request. */
   requests: EngineRequestView[];
+  /** Every run that has not ended; an ended one by its ID (GET …/runs/:runId). */
   runs: EngineRunView[];
   /** Notices that need you, oldest first, whether or not they are in `posts`. */
   needsYou: EnginePost[];

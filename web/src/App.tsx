@@ -476,7 +476,7 @@ export function App() {
   const deskInterval = deskRunning || snapshotRunning ? 2500 : 10000;
   // The stream tells the room's changes and T3's (a turn starts or ends there), so while it is open the timer only backs
   // it up; while it is not, the open room is read often while anything runs, seldom when all is quiet.
-  const roomBusy = snapshot ? snapshotRunning || snapshot.runs.some((run) => run.phase !== "terminal") : false;
+  const roomBusy = snapshot ? snapshotRunning || snapshot.runs.length > 0 : false;
   useEffect(() => {
     if (!selectedRoomId) return;
     const timer = setInterval(loadSnapshot, streaming ? 60000 : roomBusy ? 4000 : 15000);

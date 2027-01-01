@@ -326,7 +326,7 @@ describe("the new side's quiet rule and board", () => {
   });
 
   test("seating is done only when every member answered its seat briefing and nothing is pending", () => {
-    const briefing = (state: "open" | "answered") => post({ kind: "request", id: "seat-briefing:s-w:seated", request: { id: "seat-briefing:s-w:seated", parentId: null, rootId: "seat-briefing:s-w:seated", owner: "s-w", returnTo: "$user", state, answer: null, corrections: 0, message: null } });
+    const briefing = (state: "open" | "answered") => post({ kind: "request", id: "seat-briefing:s-w:seated", request: { id: "seat-briefing:s-w:seated", parentId: null, rootId: "seat-briefing:s-w:seated", owner: "s-w", returnTo: "$user", state, answer: null, corrections: 0, intoTurn: false, message: null } });
     assert.equal(engineSeatingDone(snapshot()), false, "no briefing yet");
     assert.equal(engineSeatingDone(snapshot({ posts: [briefing("open")] })), false);
     assert.equal(engineSeatingDone(snapshot({ posts: [briefing("answered")], counts: { unresolvedRuns: 1 } })), false);

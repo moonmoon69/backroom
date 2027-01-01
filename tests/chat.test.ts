@@ -16,7 +16,7 @@ const post = (fields: Partial<EnginePost> & Pick<EnginePost, "kind" | "author">)
 };
 /** A request post, waking its owner; the user's own come from a message, as on the journal (Backroom's in the user's name do not). */
 const request = (id: string, author: string, owner: string, extra: Partial<NonNullable<EnginePost["request"]>> = {}) =>
-  post({ kind: "request", author, to: [owner], about: [{ requestId: id, number: seq + 1, owner }], request: { id, parentId: null, rootId: id, owner, returnTo: author, state: "answered", answer: null, corrections: 0, message: author === "$user" ? { id: `m-${id}`, index: 0, attachmentIds: [] } : null, ...extra } });
+  post({ kind: "request", author, to: [owner], about: [{ requestId: id, number: seq + 1, owner }], request: { id, parentId: null, rootId: id, owner, returnTo: author, state: "answered", answer: null, corrections: 0, intoTurn: false, message: author === "$user" ? { id: `m-${id}`, index: 0, attachmentIds: [] } : null, ...extra } });
 /** An answer to a request of the author's, waking the request's return address (Backroom's answers wake nobody). */
 const reply = (author: string, requestId: string, returnTo: string) =>
   post({ kind: "output", author, to: returnTo === "$system" ? [] : [returnTo], turn: true, output: { disposition: "answer", claims: [{ requestId, number: 1, owner: author, outcome: "answered", returnTo }], source: "final", runId: null, activityId: null, t3: null, afterAnswer: false } });
@@ -50,7 +50,7 @@ test("the chat keeps the Consigliere's replies from before he was reseated, and 
   const calledOffAboutWorker = post({ kind: "note", author: "$user", about: [{ requestId: "r1", number: 1, owner: "W" }], note: { source: "post", room: false, t3: null, afterAnswer: false } });
   const roomNote = post({ kind: "note", author: "$user", note: { source: "post", room: true, t3: null, afterAnswer: false } });
   // A keep-alive to him is on the board; his one-line reply to it is in the chat (#17 dropped H6's exception), like a note of his own.
-  const keepAlive = post({ kind: "notice", author: "$system", to: ["B"], notice: { intent: "keep-alive", runId: null, retryRunId: null, retried: false, dismissed: false, backroom: false, needsYou: false } });
+  const keepAlive = post({ kind: "notice", author: "$system", to: ["B"], notice: { intent: "keep-alive", runId: null, seatId: null, retryRunId: null, retried: false, dismissed: false, backroom: false, needsYou: false } });
   const keepAliveReply = post({ kind: "note", author: "B", note: { source: "keep-alive", room: false, t3: null, afterAnswer: false } });
   const hisNote = post({ kind: "note", author: "B", note: { source: "post", room: false, t3: null, afterAnswer: false } });
   const posts = [before, hisOldReply, briefing, toWorker, workerReply, typedOnWorker, typedOnHisOldThread, checkpoint, calledOffAboutWorker, roomNote, handover, after, hisNewReply, keepAlive, keepAliveReply, hisNote];
@@ -76,7 +76,7 @@ test("B1: Backroom's briefing of a member, its failure (the Consigliere's notice
     seats: [seat("C", "tC", { orchestrator: true }), seat("G", "tG")],
   } as unknown as Pick<RoomSnapshot, "room" | "bindings" | "seats">;
   const notice = (to: string[], needsYou: boolean, backroom = false, dismissed = false) =>
-    post({ kind: "notice", author: "G", to, notice: { intent: "error", runId: "r", retryRunId: "r", retried: false, dismissed, backroom, needsYou } });
+    post({ kind: "notice", author: "G", to, notice: { intent: "error", runId: "r", seatId: "W", retryRunId: "r", retried: false, dismissed, backroom, needsYou } });
   const briefing = request("seat-briefing:G:seated", "$system", "G", { state: "open" });
   const failed = notice(["C"], false, true);
   const recovery = notice([], false);
@@ -98,7 +98,7 @@ test("B1: the Consigliere's own failed turn on your message is in the chat (the 
     seats: [seat("C", "tC", { orchestrator: true })],
   } as unknown as Pick<RoomSnapshot, "room" | "bindings" | "seats">;
   const notice = (to: string[], needsYou: boolean, dismissed = false) =>
-    post({ kind: "notice", author: "C", to, notice: { intent: "error", runId: "r", retryRunId: "r", retried: false, dismissed, backroom: false, needsYou } });
+    post({ kind: "notice", author: "C", to, notice: { intent: "error", runId: "r", seatId: "W", retryRunId: "r", retried: false, dismissed, backroom: false, needsYou } });
   const asked = request("u1", "$user", "C", { state: "open" });
   const failed = notice(["$user"], true);
   const dismissed = notice(["$user"], false, true);
@@ -147,7 +147,7 @@ test("D1: the Consigliere's follow-up on your request is in the chat, like his u
 
 test("D1: the Consigliere's reply to a keep-alive is in the chat (#17 dropped H6's exception)", () => {
   const { asked, answer, chat } = d1();
-  const keepAlive = post({ kind: "notice", author: "$system", to: ["C"], notice: { intent: "keep-alive", runId: null, retryRunId: null, retried: false, dismissed: false, backroom: false, needsYou: false } });
+  const keepAlive = post({ kind: "notice", author: "$system", to: ["C"], notice: { intent: "keep-alive", runId: null, seatId: null, retryRunId: null, retried: false, dismissed: false, backroom: false, needsYou: false } });
   const keepAliveReply = post({ kind: "note", author: "C", note: { source: "keep-alive", room: false, t3: null, afterAnswer: false } });
   assert.deepEqual(chat(keepAlive, keepAliveReply), [asked.id, answer.id, keepAliveReply.id]);
 });

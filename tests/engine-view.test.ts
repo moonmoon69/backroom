@@ -886,6 +886,7 @@ test("needs you is bounded: a notice leaves it when dismissed, retried or when i
   assert.equal(snapshot.needsYou.length, 1);
   const notice = snapshot.needsYou[0]!;
   assert.equal(notice.notice!.retryRunId !== null, true, "it offers Retry");
+  assert.equal(notice.notice!.seatId, s.seats.worker!.seatId, "it names whose turn failed");
   // Retried: no longer needs you.
   s.engine.retry(s.roomId, { actor: "$user", id: "retry-1", runId: notice.notice!.retryRunId!, body: "Try again." });
   snapshot = await s.get<EngineRoomSnapshot>(`/api/rooms/${s.roomId}`);
@@ -962,13 +963,34 @@ test("the board: pages of posts, one post by its number, a seq range, and a run 
   assert.equal((await s.app.request(`/api/rooms/${s.roomId}/board/9999`)).status, 404);
   const range = await s.get<EnginePost[]>(`/api/rooms/${s.roomId}/events?from=${request.seq}&to=${page.posts[0]!.seq}`);
   assert.deepEqual(range.map((post) => post.kind), ["request", "note"]);
-  const snapshot = await s.get<EngineRoomSnapshot>(`/api/rooms/${s.roomId}`);
-  const run = await s.get<EngineRunDetail>(`/api/rooms/${s.roomId}/runs/${snapshot.runs[0]!.id}`);
+  const run = await s.get<EngineRunDetail>(`/api/rooms/${s.roomId}/runs/${page.posts[1]!.output!.runId}`);
   const thread = s.fake.threads.get(s.seats.worker!.threadId)!;
   const message = thread.messages.find((m) => m.id === thread.runs[0]!.userMessageId)!;
   assert.equal(run.briefing, message.text, "the exact bytes T3 received");
   assert.equal(run.t3RunId, thread.runs[0]!.id);
   assert.equal((await s.app.request(`/api/rooms/${s.roomId}/runs/nope`)).status, 404);
+});
+
+test("the room sends the runs that have not ended; a message says itself whether a running turn took it, on older pages too", async (t) => {
+  const s = await engineStack(t);
+  const first = s.ask("worker", "One.");
+  await s.tick();
+  const added = s.ask("worker", "And this.");
+  await s.tick(2);
+  const other = s.ask("reviewer", "Review it.");
+  const snapshot = () => s.get<EngineRoomSnapshot>(`/api/rooms/${s.roomId}`);
+  const into = (posts: EnginePost[]) => [first, added, other].map((id) => posts.find((post) => post.request?.id === id)?.request?.intoTurn);
+  const during = await snapshot();
+  assert.deepEqual(during.runs.map((run) => [run.seatId, run.phase]), [[s.seats.worker!.seatId, "running"]]);
+  assert.deepEqual(into(during.posts), [false, true, false], "the second went into the turn the first had started; the third is not delivered yet");
+  s.fake.completeRun(s.seats.worker!.threadId, { text: "Both done." });
+  await s.tick(2);
+  s.fake.completeRun(s.seats.reviewer!.threadId, { text: "Reviewed." });
+  await s.tick(2);
+  const after = await snapshot();
+  assert.deepEqual([after.runs, after.counts.runs], [[], 2]);
+  const older = await s.get<EngineBoardPage>(`/api/rooms/${s.roomId}/board?before=${after.posts.at(-1)!.seq}`);
+  for (const posts of [after.posts, older.posts]) assert.deepEqual(into(posts), [false, true, false], "as before, its runs ended");
 });
 
 test("the desk tells the room's runs from runs typed in T3, from the journal", async (t) => {
@@ -1169,6 +1191,8 @@ test("steer flows (L4a): one turn post and one spend carrier per T3 run, steered
   assert.ok(p.events.some((e) => e.data.kind === "progress" && e.data.milestone === "follow-up" && e.data.body.endsWith("Docs done.")), "the steer's own run came back as a follow-up");
   assertOneTurnPerT3Run(fake, p, [thread]);
   assert.equal(fake.threads.get(thread)!.runs.length, 6);
+  const { posts } = await s.get<EngineRoomSnapshot>(`/api/rooms/${s.roomId}`);
+  assert.deepEqual(posts.filter((post) => post.request?.intoTurn).map((post) => post.body), ["also cover the edge cases"], "not the one adopted, nor the one T3 ran by itself");
 });
 
 test("M3: the news filter's Consigliere (rooms.sqlite) and the journal's orchestrator agree as he is made, changed and cleared", async (t) => {

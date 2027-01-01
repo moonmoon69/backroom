@@ -13,7 +13,7 @@ import {
 } from "react";
 import { api, attachmentUrl } from "../api.ts";
 import { useRoom } from "../context.tsx";
-import { backroomNote, backroomNotice, intoRunningTurn, replyPieces, replyText, sourceWords, type ReplyContext, type ReplyPiece } from "../replyTo.ts";
+import { backroomNote, backroomNotice, replyPieces, replyText, sourceWords, type ReplyContext, type ReplyPiece } from "../replyTo.ts";
 import { consigliereChat, consigliereSeats } from "../chat.ts";
 import { sinceWords } from "../engineTime.ts";
 import { isActiveParticipant, type Desk, type EngineActivityView, type EnginePost, type EngineRunDetail, type EngineRunView, type EngineT3Ref, type Participant, type ThreadCost, type ThreadItem } from "../types.ts";
@@ -331,7 +331,7 @@ export function Timeline({ view = "board", limit = 0, opening = false }: { view?
 
   // Runs that have not ended: each builds up as its member's bubble at the bottom. In the chat, only his.
   const liveRuns = useMemo(
-    () => snapshot.runs.filter((run) => run.phase !== "terminal" && (!chat || his.seats.has(run.seatId))),
+    () => snapshot.runs.filter((run) => !chat || his.seats.has(run.seatId)),
     [snapshot.runs, chat, his],
   );
   // Turns typed directly in T3 (or started by the agent itself) still running: live at the bottom until imported.
@@ -827,7 +827,7 @@ function UserMessage({ posts, chat }: { posts: EnginePost[]; chat: boolean }) {
 }
 
 function UserBubble({ posts, chat }: { posts: EnginePost[]; chat: boolean }) {
-  const { nameOf, snapshot } = useRoom();
+  const { nameOf } = useRoom();
   const first = posts[0]!;
   const message = first.request?.message ?? null;
   const images = message?.attachmentIds ?? [];
@@ -845,7 +845,7 @@ function UserBubble({ posts, chat }: { posts: EnginePost[]; chat: boolean }) {
               <Glyph name="arrow" text="→" /> {owners.join(", ")}
             </span>
           ) : null}
-          {posts.some((post) => intoRunningTurn(post, snapshot.runs)) ? (
+          {posts.some((post) => post.request?.intoTurn) ? (
             <span className="tag mono" title="Taken into the member's running turn: that turn's reply answers it too">
               into the turn
             </span>

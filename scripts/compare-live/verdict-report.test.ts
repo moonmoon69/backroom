@@ -69,7 +69,7 @@ const request = (seq: number, id: string, owner: string, parentId: string | null
     turn: false,
     at: null,
     after: null,
-    request: { id, parentId, rootId: "prompt", owner, returnTo: "$user", state: answerSeq === null ? "open" : "answered", answer: answerSeq === null ? null : { seq: answerSeq, number: answerSeq }, corrections: 0, message: null },
+    request: { id, parentId, rootId: "prompt", owner, returnTo: "$user", state: answerSeq === null ? "open" : "answered", answer: answerSeq === null ? null : { seq: answerSeq, number: answerSeq }, corrections: 0, intoTurn: false, message: null },
   }) as EnginePost;
 
 const output = (seq: number, author: string, claims: Array<[string, string]>, source = "final", runId: string | null = null, activityId: string | null = null): EnginePost =>

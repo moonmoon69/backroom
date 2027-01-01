@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backroomNote, backroomNotice, backroomRequest, claimPieces, intoRunningTurn, replyPieces, replyText, sourceWords, type ReplyContext } from "../web/src/replyTo.ts";
+import { backroomNote, backroomNotice, backroomRequest, claimPieces, replyPieces, replyText, sourceWords, type ReplyContext } from "../web/src/replyTo.ts";
 import type { EngineClaim, EnginePost } from "../web/src/types.ts";
 import { journalView } from "../src/server/engineView.ts";
 import { Room } from "./runtime/helpers.ts";
@@ -22,7 +22,7 @@ const request = (id: string, number: number, author: string, state: "open" | "an
   at: null,
   after: null,
   turn: false,
-  request: { id, parentId: null, rootId: id, owner: "W", returnTo: author, state, answer: null, corrections: 0, message: fromMessage ? { id: `m-${id}`, index: 0, attachmentIds: [] } : null },
+  request: { id, parentId: null, rootId: id, owner: "W", returnTo: author, state, answer: null, corrections: 0, intoTurn: false, message: fromMessage ? { id: `m-${id}`, index: 0, attachmentIds: [] } : null },
 });
 
 const context = (posts: EnginePost[]): ReplyContext => ({
@@ -128,12 +128,4 @@ test("what Backroom wrote in the user's name is Backroom's: any request without 
   assert.equal(backroomNote(note("post", true)), false, "the user's note to the room, from before N1");
   assert.equal(backroomNote(note("t3-message", false)), false, "typed in T3");
   assert.equal(backroomNote(note("post", false, "W")), false, "a member's note");
-});
-
-test("'into the turn' only when a run already running took the request", () => {
-  const runs = [{ reservedSeq: 10, inputs: [8, 12] }, { reservedSeq: 20, inputs: [15] }];
-  assert.equal(intoRunningTurn({ seq: 12 }, runs), true, "steered into the run reserved at 10");
-  assert.equal(intoRunningTurn({ seq: 15 }, runs), false, "a run reserved after it: a turn of its own (an idle member, or a turn T3 ran after)");
-  assert.equal(intoRunningTurn({ seq: 8 }, runs), false, "posted before the run: its ordinary input");
-  assert.equal(intoRunningTurn({ seq: 30 }, runs), false, "not delivered yet");
 });

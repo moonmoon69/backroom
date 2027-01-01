@@ -433,6 +433,11 @@ export function journalView(input: ViewInput): JournalView {
     return q?.state === "answered" && answer !== undefined && answer.seq < seq && answer.data.kind === "output" && answer.data.author === author;
   };
 
+  const reserved = new Map(p.events.flatMap((e) => (e.data.kind === "run.prepared" ? [[e.data.run.id, e.seq] as const] : [])));
+  const inputsOf = new Map([...p.runs.keys()].map((id) => [id, deliveredInputs(p, id).map((i) => i.seq)]));
+  /** What a run already going when it was posted took into its turn (M1). */
+  const intoTurn = new Set([...inputsOf].flatMap(([id, seqs]) => seqs.filter((seq) => seq > (reserved.get(id) ?? 0))));
+
   const posts: EnginePost[] = [];
   for (const event of p.events) {
     const kind = postKind(event);
@@ -460,7 +465,7 @@ export function journalView(input: ViewInput): JournalView {
           id: d.request.id, parentId: d.request.parentId, rootId: d.request.rootId,
           owner: q?.owner ?? d.request.owner, returnTo: q?.returnTo ?? d.request.returnTo,
           state: q?.state ?? "open", answer: at(q?.answerId ?? null), corrections: q?.corrections.length ?? 0,
-          message: messageRef(d.request.id),
+          intoTurn: intoTurn.has(event.seq), message: messageRef(d.request.id),
         };
         break;
       }
@@ -541,7 +546,7 @@ export function journalView(input: ViewInput): JournalView {
         // A turn a usage limit paused waits on T3, which continues it at the reset, not on you: it keeps Retry.
         const paused = d.intent === "error" && isPausedNotice(d.body);
         post.notice = {
-          intent: d.intent, runId: run?.id ?? null, retryRunId: retryable ? run.id : null, retried: wasRetried, dismissed: isDismissed, backroom,
+          intent: d.intent, runId: run?.id ?? null, seatId: run?.seatId ?? null, retryRunId: retryable ? run.id : null, retried: wasRetried, dismissed: isDismissed, backroom,
           needsYou: toUser && !paused && !recovery && !isDismissed && !wasRetried && !settled,
         };
         break;
@@ -587,14 +592,13 @@ export function journalView(input: ViewInput): JournalView {
   };
 
   const runs: EngineRunView[] = [];
-  const reserved = new Map(p.events.flatMap((e) => (e.data.kind === "run.prepared" ? [[e.data.run.id, e.seq] as const] : [])));
   for (const run of p.runs.values()) {
     const seat = p.seats.get(run.seatId);
     const t3RunId = t3.get(run.id) ?? null;
     const t3Time = (field: "requestedAt" | "startedAt" | "completedAt") => (t3RunId && seat && input.t3 ? input.t3({ threadId: seat.threadId, run: t3RunId, field }) : null);
     runs.push({
       id: run.id, seatId: run.seatId, threadId: seat?.threadId ?? "", phase: run.phase, t3RunId, reservedSeq: reserved.get(run.id) ?? 0,
-      through: run.through, inputs: deliveredInputs(p, run.id).map((i) => i.seq), requestIds: workOf(run), failure: run.failure,
+      through: run.through, inputs: inputsOf.get(run.id)!, requestIds: workOf(run), failure: run.failure,
       output: at(p.sourceKeys.get(`final:${run.id}`) ?? null), startedAt: t3Time("startedAt") ?? t3Time("requestedAt"), endedAt: t3Time("completedAt"),
     });
   }
@@ -1027,7 +1031,7 @@ export function mountEngineView(app: Hono, stack: AppStack, costs: ThreadCosts, 
       posts: view.posts.slice(-limit),
       earlier: view.posts.length > limit,
       requests: view.requests,
-      runs: view.runs,
+      runs: view.runs.filter((run) => run.phase !== "terminal"),
       needsYou: view.needsYou,
       blocked: view.blocked,
       nativeRequests: native,

@@ -2023,9 +2023,9 @@ export async function rehearseKeys(service: KeysService, browser: KeysBrowser, r
     const stopped = await until("the API to show @fable's turn stopped", async () => {
       const s = await room.snapshot();
       const desk = await service.call<{ participants: Record<string, { runningRun?: unknown }> }>("GET", `/api/rooms/${R}/desk`);
-      const run = s.runs.find((r: any) => r.id === fableRun.id);
+      const ended = s.runs.every((r: any) => r.id !== fableRun.id);
       const notice = s.needsYou.find((p: any) => p.notice?.retryRunId === fableRun.id);
-      return run?.phase === "terminal" && !desk.participants[room.participant.fable]?.runningRun && notice ? notice : null;
+      return ended && !desk.participants[room.participant.fable]?.runningRun && notice ? notice : null;
     });
     log(`api: run ${fableRun.id.slice(0, 8)} terminal, T3's thread runs nothing; #${stopped.number} needs you, Retry offered`);
     const afterStop = await expect("the turn gone, the ring on a post (not on the page itself)", (f) => f.key?.startsWith("post:") === true && f.ring && inRoom(f) && !browser.eval<boolean>(`() => Boolean(document.querySelector('[data-nav-key="${liveKey}"]'))`));
@@ -2421,8 +2421,9 @@ export async function rehearseKeys(service: KeysService, browser: KeysBrowser, r
     // and Enter opens its actions, what it works on. The fake T3 sends at once: the page's snapshot is given such a turn
     // of @fable's, the API's turns all ended.
     await room.settle("fable");
-    const ended = ((await room.snapshot()).runs as any[]).filter((r) => r.seatId === room.seat.fable && r.phase === "terminal").at(-1);
-    if (!ended) fail("the API has no ended turn of @fable's");
+    const last = (await room.snapshot()).posts.filter((p: any) => p.output?.source === "final" && p.author === room.seat.fable).at(-1);
+    if (!last) fail("the API has no ended turn of @fable's");
+    const ended = await service.call<any>("GET", `/api/rooms/${R}/runs/${last.output.runId}`);
     const prepared = { ...ended, id: "rehearse-prepared", phase: "prepared", t3RunId: null, requestIds: [], failure: null, output: null, startedAt: null, endedAt: null };
     const givePrepared = (run: unknown) =>
       browser.eval<boolean>(`() => {
@@ -3231,7 +3232,7 @@ export async function rehearseKeys(service: KeysService, browser: KeysBrowser, r
       const s = await room.snapshot();
       const desk = await service.call<{ participants: Record<string, { runningRun?: unknown }> }>("GET", `/api/rooms/${R}/desk`);
       const notice = s.needsYou.find((p: any) => p.notice?.retryRunId === turn.id);
-      return s.runs.find((r: any) => r.id === turn.id)?.phase === "terminal" && !desk.participants[room.participant.fable]?.runningRun && notice ? notice : null;
+      return s.runs.every((r: any) => r.id !== turn.id) && !desk.participants[room.participant.fable]?.runningRun && notice ? notice : null;
     });
     log(`api: run ${turn.id.slice(0, 8)} terminal, T3's thread runs nothing; #${stopped.number} needs you`);
     const noticeChip = `chip:notice:${stopped.id}`;
@@ -3392,13 +3393,13 @@ export async function rehearseKeys(service: KeysService, browser: KeysBrowser, r
     press("Enter");
     await until("T3 to stop the log reader", async () => ((await subagentStatus("log-reader")) === "cancelled" ? true : null));
     if ((await subagentStatus("flake-hunter")) !== "running") fail("stopping one subagent stopped the other");
-    if ((await room.snapshot()).runs.find((r: any) => r.id === turn.id)?.phase === "terminal") fail("stopping a subagent stopped the turn");
+    if ((await room.snapshot()).runs.every((r: any) => r.id !== turn.id)) fail("stopping a subagent stopped the turn");
     log("api: the log reader cancelled; the flake hunter and the turn run on");
     await expect("the stopped subagent's Stop gone, the strip still open", (f) => f.strips === 1 && f.chipOpen && !browser.eval<string[]>("() => [...document.querySelectorAll('.work-bar .action-strip button')].map((b) => b.getAttribute('aria-label') ?? '')").includes("Stop subagent: Read the CI logs"), 10_000);
     for (let i = 0; i < 6 && focus().label !== "Stop everything"; i += 1) press(focus().label === "Stop" ? "ArrowRight" : "ArrowLeft");
     await expect("on Stop everything", (f) => f.label === "Stop everything");
     press("Enter");
-    await until("T3 to stop everything on @fable's thread", async () => ((await room.snapshot()).runs.find((r: any) => r.id === turn.id)?.phase === "terminal" && (await subagentStatus("flake-hunter")) === "cancelled" ? true : null));
+    await until("T3 to stop everything on @fable's thread", async () => ((await room.snapshot()).runs.every((r: any) => r.id !== turn.id) && (await subagentStatus("flake-hunter")) === "cancelled" ? true : null));
     log("api: @fable's turn ended, the flake hunter cancelled");
     chipRun = undefined;
     const after = await expect("the chip gone: the ring on a notice's chip, the newest post or the composer's strip", (f) => (f.key?.startsWith("chip:") === true || f.key?.startsWith("post:") === true || f.key === "strip") && f.ring && inRoom(f) && f.strips === 0, 10_000);

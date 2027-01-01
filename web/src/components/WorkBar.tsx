@@ -125,16 +125,15 @@ export function WorkBar() {
   for (const request of snapshot.nativeRequests) asking.set(request.participantId, (asking.get(request.participantId) ?? 0) + 1);
   for (const [participantId, count] of asking) {
     const what = requestsWhat(snapshot.nativeRequests.filter((r) => r.participantId === participantId).map((r) => r.kind));
-    const on = snapshot.runs.filter((run) => run.phase !== "terminal" && seatOf(run.seatId).participant?.id === participantId).flatMap((run) => numbers(run.requestIds));
+    const on = snapshot.runs.filter((run) => seatOf(run.seatId).participant?.id === participantId).flatMap((run) => numbers(run.requestIds));
     items.push({ key: `ask:${participantId}`, group: "needs", participant: participantById(participantId), what: count > 1 ? `${count} × ${what}` : what, text: "waiting for you", open: { asking: true }, posts: on });
   }
   // Notices that wait on you: a failed turn, an undeliverable post. Retry or Dismiss.
   for (const notice of snapshot.needsYou) {
-    const run = notice.notice?.runId ? snapshot.runs.find((r) => r.id === notice.notice!.runId) : undefined;
     items.push({
       key: `notice:${notice.id}`,
       group: "needs",
-      participant: seatOf(run?.seatId ?? notice.author).participant,
+      participant: seatOf(notice.notice?.seatId ?? notice.author).participant,
       what: notice.notice?.intent === "error" ? (isPausedNotice(notice.body) ? "paused" : "failed") : "attention",
       text: `#${notice.number} ${notice.body}`,
       open: { notice },
@@ -145,7 +144,6 @@ export function WorkBar() {
   // Runs that have not ended.
   const busy = new Set<string>();
   for (const run of snapshot.runs) {
-    if (run.phase === "terminal") continue;
     const participant = seatOf(run.seatId).participant;
     if (participant) busy.add(participant.id);
     const on = refs(run.requestIds);

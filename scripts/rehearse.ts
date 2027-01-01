@@ -472,9 +472,9 @@ class Browser {
     return value;
   }
   /** Open a room from the overview by its card, matched on its exact title: a kept thread's card ("<room> · alias") and a
-   *  room whose title only starts the same ("<room> B") are other cards. */
+   *  room whose title only starts the same ("<room> B") are other cards. Its tooltip also says when the room started. */
   openRoom(title: string): void {
-    const exact = new RegExp(`button "[^"]*".* description="Open ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`);
+    const exact = new RegExp(`button "[^"]*".* description="Open ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( · Started [^"]*)?"`);
     this.waitFor(title);
     this.click(exact);
     this.poll<string | null>(`the room ${JSON.stringify(title)} to open`, "() => document.querySelector('.sheet-title h1')?.textContent ?? null", (t) => t === title);
@@ -585,7 +585,7 @@ type Snapshot = {
   nativeRequests: any[];
   /** Each member's status, by participant: what it waits on you for among it. */
   participantStatus: Record<string, { pendingApprovals: boolean; pendingUserInput: boolean; pendingSecret?: boolean; externalActivity?: boolean; paused?: { resetAt: string | null; resume: "on" | "off" | null } | null }>;
-  counts: { needsYou: number; busy: number; waiting: number; working: number; openRequests: number };
+  counts: { needsYou: number; busy: number; waiting: number; working: number; openRequests: number; runs: number };
   notices: { through: number; ids: string[] };
   news: { seenSeq: number; unseen: number; latest: { seq: number; number: number; kind: string } | null };
 };
@@ -730,7 +730,7 @@ class Room {
     const before = await this.snapshot();
     const runId = before.seats.find((x) => x.seatId === this.seat[alias])?.activeRunId ?? null;
     await until(`T3 to run @${alias}'s turn`, () => this.service.fake("complete", { threadId: this.thread[alias], text, ...extra }).then(() => true), 20_000, 300);
-    if (runId) await until(`@${alias}'s run to end`, async () => (await this.snapshot()).runs.find((r) => r.id === runId)?.phase === "terminal");
+    if (runId) await until(`@${alias}'s run to end`, async () => (await this.snapshot()).runs.every((r) => r.id !== runId));
   }
   /** Wait until the member is idle with nothing unread; a wake the script did not plan for is ended and logged. */
   async settle(alias: Alias): Promise<void> {
@@ -921,7 +921,7 @@ async function rehearseUi(service: Service, browser: Browser, room: Room, select
     if (how === "jump") {
       log(`JUMP to the section of "${first}": its setup`);
       const x = await room.snapshot();
-      const going = x.runs.filter((r) => r.phase !== "terminal");
+      const going = x.runs;
       const unread = x.seats.filter((w) => w.unread > 0);
       if (going.length > 0 || x.requests.length > 0 || x.needsYou.length > 0 || x.nativeRequests.length > 0 || unread.length > 0) {
         fail(`a jump starts from the room as created, quiet; it has ${going.length} run(s) going, ${x.requests.length} open request(s), ${x.needsYou.length} needing you, ${x.nativeRequests.length} T3 request(s), ${unread.length} seat(s) with unread posts`);
@@ -1402,7 +1402,7 @@ async function rehearseUi(service: Service, browser: Browser, room: Room, select
     room.board("fable", "cancel", `#${L}`);
     await check.state("a cancel stops the member's turn: what it wrote wakes nobody", (x) => {
       const stopped = finalOf(x, lateRun.id)[0];
-      return room.post(x, lenient).request.state === "cancelled" && stopped && stopped.output.disposition === "yield" && stopped.to.length === 0 && x.runs.find((r) => r.id === lateRun.id)?.phase === "terminal"
+      return room.post(x, lenient).request.state === "cancelled" && stopped && stopped.output.disposition === "yield" && stopped.to.length === 0 && x.runs.every((r) => r.id !== lateRun.id)
         ? `#${L} cancelled; @worker's run ${lateRun.id.slice(0, 8)} stopped, its final #${stopped.number} ${JSON.stringify(stopped.body.split("\n").at(-1))} is a yield to nobody`
         : null;
     }, ["cancelled"], { show: L });
@@ -1529,7 +1529,7 @@ async function rehearseUi(service: Service, browser: Browser, room: Room, select
     browser.send();
     await check.state("a message into the running turn", (x) => {
       const p = x.posts.find((q) => q.kind === "request" && q.author === "$user" && q.body === "Also mention the parser fix.");
-      const run = p && x.runs.find((r) => r.reservedSeq < p.seq && r.inputs.includes(p.seq));
+      const run = p?.request.intoTurn && x.runs.find((r) => r.reservedSeq < p.seq && r.inputs.includes(p.seq));
       return p && String(p.request.id).startsWith("msg:") && run ? `#${p.number} (${String(p.request.id).slice(0, 4)}) delivered by run ${run.id.slice(0, 8)} reserved at #${run.reservedSeq} (before it)` : null;
     }, ["into the turn"], {
       focus: (x) => x.posts.find((q) => q.kind === "request" && q.body === "Also mention the parser fix.")?.number,
@@ -1547,7 +1547,7 @@ async function rehearseUi(service: Service, browser: Browser, room: Room, select
     await check.state("a message to the idle Consigliere starts a turn of its own", (x) => {
       const p = x.posts.find((q) => q.kind === "request" && q.author === "$user" && q.body === "Please also tag v1.2.");
       const run = p && x.runs.find((r) => r.inputs.includes(p.seq));
-      return p && String(p.request.id).startsWith("msg:") && run && run.reservedSeq > p.seq ? `#${p.number} delivered by run ${run.id.slice(0, 8)} reserved at #${run.reservedSeq} (after it)` : null;
+      return p && String(p.request.id).startsWith("msg:") && run && run.reservedSeq > p.seq && !p.request.intoTurn ? `#${p.number} delivered by run ${run.id.slice(0, 8)} reserved at #${run.reservedSeq} (after it)` : null;
     }, ["Please also tag v1.2."], {
       focus: (x) => x.posts.find((q) => q.kind === "request" && q.body === "Please also tag v1.2.")?.number,
       extra: () => {
@@ -2120,9 +2120,9 @@ async function rehearseUi(service: Service, browser: Browser, room: Room, select
     await service.fake("background", { threadId: room.thread.worker, taskIds: ["slow-suite"] });
     browser.click(/button "Stop everything"/);
     await check.state("Stop everything on a member's turn: the turn, its subagent and background command end, and the notice says the user stopped everything", (x) => {
-      const run = x.runs.find((r) => r.id === turn.id);
+      const ended = x.runs.every((r) => r.id !== turn.id);
       const notice = x.posts.find((p) => p.kind === "output" && p.author === seat.worker && p.body.includes("the user stopped everything on the thread from Backroom"));
-      return run?.phase === "terminal" && notice && room.post(x, suite.request.id).request.state === "open" ? `@worker's run terminal; #${notice.number} says the user stopped everything; #${suite.number} stays open` : null;
+      return ended && notice && room.post(x, suite.request.id).request.state === "open" ? `@worker's run terminal; #${notice.number} says the user stopped everything; #${suite.number} stays open` : null;
     }, ["the user stopped everything on the thread from Backroom"], {
       always: () => undefined,
     });
@@ -4190,7 +4190,7 @@ async function rehearseRoom(service: Service, browser: Browser, room: Room, sele
     if (how === "jump") {
       log(`JUMP to the section of "${first}": its setup`);
       const x = await room.snapshot();
-      const going = x.runs.filter((r) => r.phase !== "terminal");
+      const going = x.runs;
       const unread = x.seats.filter((w) => w.unread > 0);
       if (going.length > 0 || x.requests.length > 0 || x.needsYou.length > 0 || x.nativeRequests.length > 0 || unread.length > 0) {
         fail(`a jump starts from the room as created, quiet; it has ${going.length} run(s) going, ${x.requests.length} open request(s), ${x.needsYou.length} needing you, ${x.nativeRequests.length} T3 request(s), ${unread.length} seat(s) with unread posts`);
@@ -4359,8 +4359,8 @@ async function rehearseRoom(service: Service, browser: Browser, room: Room, sele
       const w = runOf(x, "worker");
       const f = runOf(x, "fable");
       const t3Same = MEMBERS.every((a) => JSON.stringify(service.t3Runs(room.thread[a])) === JSON.stringify(t3Before[a]));
-      return w?.id === correctionRun.id && w.phase === "running" && f?.id === relayRun.id && f.phase === "running" && x.head === before.head && x.runs.length === before.runs.length && t3Same
-        ? `the same runs ${w.id.slice(0, 8)} and ${f.id.slice(0, 8)} running; journal head ${x.head} and ${x.runs.length} runs, as before; T3's runs per thread unchanged (${MEMBERS.map((a) => `@${a} ${t3Before[a]!.length}`).join(", ")})`
+      return w?.id === correctionRun.id && w.phase === "running" && f?.id === relayRun.id && f.phase === "running" && x.head === before.head && x.counts.runs === before.counts.runs && t3Same
+        ? `the same runs ${w.id.slice(0, 8)} and ${f.id.slice(0, 8)} running; journal head ${x.head} and ${x.counts.runs} runs, as before; T3's runs per thread unchanged (${MEMBERS.map((a) => `@${a} ${t3Before[a]!.length}`).join(", ")})`
         : null;
     }, ["Working ·"], {
       show: A2,
@@ -4571,7 +4571,7 @@ async function rehearseRoom(service: Service, browser: Browser, room: Room, sele
   const endTurn = async (m: Seated, text: string, outcome: "error" | "completed") => {
     const run = await liveOf(m);
     await service.fake("complete", { threadId: m.threadId, text, outcome });
-    await until(`@${m.alias}'s run ${run.id.slice(0, 8)} to end`, async () => (await room.snapshot()).runs.find((r) => r.id === run.id)?.phase === "terminal");
+    await until(`@${m.alias}'s run ${run.id.slice(0, 8)} to end`, async () => (await room.snapshot()).runs.every((r) => r.id !== run.id));
     return run;
   };
   const noticeOf = (x: Snapshot, runId: string) => x.posts.find((p) => p.kind === "notice" && p.notice.runId === runId);
@@ -4692,8 +4692,7 @@ async function rehearseRoom(service: Service, browser: Browser, room: Room, sele
     await check.state("B1: the cancel's wake fails too: a recovery failure that needs nobody; nothing of the member's needs the user", (x) => {
       const his = noticeOf(x, k1Failed.id);
       const recovery = noticeOf(x, cancelWake.id);
-      const wake = x.runs.find((r) => r.id === cancelWake.id);
-      const onlyCancel = wake?.inputs.every((seq: number) => x.posts.find((p) => p.seq === seq)?.kind === "cancel");
+      const onlyCancel = cancelWake.inputs.every((seq: number) => x.posts.find((p) => p.seq === seq)?.kind === "cancel");
       return his && his.to.length === 1 && his.to[0] === seat.fable && recovery && onlyCancel && recovery.to.length === 0 && !recovery.notice.needsYou && recovery.notice.retryRunId === null && x.needsYou.length === 0 && x.counts.needsYou === 0
         ? `#${his.number} to @fable only; the cancel's wake ${cancelWake.id.slice(0, 8)} carried only the cancel and its #${recovery.number} ("${recovery.body.slice(0, 18)}…") is to nobody, needsYou=false, no Retry; needsYou empty`
         : null;
@@ -4779,11 +4778,10 @@ async function rehearseRoom(service: Service, browser: Browser, room: Room, sele
   // Where the room ends: nothing open, no run unresolved, no background work pending; H5's rules held throughout;
   // no old runtime tables.
   const end = await room.snapshot();
-  const unresolved = end.runs.filter((r) => r.phase !== "terminal");
-  if (end.requests.length > 0 || unresolved.length > 0 || end.seats.some((x) => x.activities.length > 0)) {
-    fail(`the room did not end quiet: ${end.requests.length} open request(s), ${unresolved.length} unresolved run(s), activities ${JSON.stringify(end.seats.flatMap((x) => x.activities))}`);
+  if (end.requests.length > 0 || end.runs.length > 0 || end.seats.some((x) => x.activities.length > 0)) {
+    fail(`the room did not end quiet: ${end.requests.length} open request(s), ${end.runs.length} unresolved run(s), activities ${JSON.stringify(end.seats.flatMap((x) => x.activities))}`);
   }
-  log(`the room ends quiet: ${end.posts.length} posts, ${end.runs.length} runs all terminal, no open request, no pending activity`);
+  log(`the room ends quiet: ${end.posts.length} posts, ${end.counts.runs} runs all terminal, no open request, no pending activity`);
   membersOnlyAnswer(end);
   oldTablesAbsent(room.dataDir);
 
