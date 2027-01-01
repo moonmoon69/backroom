@@ -41,7 +41,7 @@
  *   says has happened. A full detail is never older than the bounded one: a newer bounded read lets the full one go.
  * - Memory: a thread holds both its reads only while it changes; once it has been quiet for 30 s (no event, no read
  *   kept) it keeps the newer one (the bounded one when they are as new), so a quiet watched thread holds one read, at
- *   most 2 while it changes: a long thread's read is some 2.7 MB of JSON, bounded or whole.
+ *   most 2 while it changes: a bounded read is about 1 MB of JSON, a long thread's whole one tens of megabytes.
  * - A command on the thread (one of this adapter's) has the next read of each kind made afresh, at once.
  * - Each newer bounded read is told (onChange) once it is cached: the engine host wakes, open pages read again.
  * Read from T3 on each call, as before (a read of the caller's own, sent after it called; cached for later): a thread

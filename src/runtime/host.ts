@@ -48,7 +48,7 @@ import type { ModelSelection } from "../domain/types.ts";
 import { blockedNoticed, checksCause, deliveredInputs, inputTree, unread } from "../engine/index.ts";
 import type { Command, CommitReceipt, Disposition, EngineStore, Projection, Run } from "../engine/index.ts";
 import { KEEP_ALIVE_LINE } from "../briefing/envelope.ts";
-import { attachImages, brief, seatStanding, type BriefingSource } from "./render.ts";
+import { attachImages, brief, reachesStanding, seatStanding, type BriefingSource } from "./render.ts";
 import { adoptableSteers, goesIntoTurn, holdsBack, settledOffer, steerMessageIds, steerOffers, steerReceiptId, takenInRun, takesMessages, type SteerOffer } from "./steer.ts";
 import { continuedRun, stoppedEverything, finalMessage, isTerminal, runEnd, runError, runLimit, runOrigin, threadFree, type RunLimit } from "./t3.ts";
 import { isPausedNotice, providerLabel, resetTime } from "../domain/usageLimit.ts";
@@ -143,7 +143,8 @@ export class HostRefusal extends Error {
   }
 }
 
-type Loader = (full?: boolean) => Promise<T3ThreadDetail | null>;
+/** A seat's thread as the tick last read it (EngineHost.readSeat); `again` reads it again now. */
+type Loader = (again?: boolean) => Promise<T3ThreadDetail | null>;
 interface Ending { outcome: "completed" | "stopped" | "failed"; text: string; error: string; status: MemberStatus | null; evidence: string; /** The usage limit a failed run stopped on. */ limit?: RunLimit | null }
 
 /** The refusal a member meets when it tries to post. */
@@ -348,8 +349,8 @@ export class EngineHost {
 
   /**
    * T3 reports a change to its shell: wake when a seat's thread is not as the latest tick listed it. T3 reports every
-   * item of every running thread (each moves its `updatedAt`), and a tick reads its seats' running threads in full, so
-   * the rest is left to the interval.
+   * item of every running thread (each moves its `updatedAt`), and a tick reads its seats' running threads, so the rest
+   * is left to the interval.
    */
   private async shellChanged(change: T3ShellChange): Promise<void> {
     if (!this.timer || this.halted) return;
@@ -430,11 +431,8 @@ export class EngineHost {
     for (const seat of seats) {
       const cache: { detail?: T3ThreadDetail | null; subagents?: Promise<SubagentRequest[] | null> } = {};
       const subagents = () => (cache.subagents ??= subagentRequests(shells.values(), seat.threadId, readSubagent));
-      const load: Loader = async (full = false) => {
-        if (cache.detail === undefined || full) {
-          cache.detail = await this.adapter.getThreadDetail(seat.threadId, full ? {} : { bounded: true });
-          if (cache.detail?.partial && !full) cache.detail = await this.adapter.getThreadDetail(seat.threadId);
-        }
+      const load: Loader = async (again = false) => {
+        if (cache.detail === undefined || again) cache.detail = await this.readSeat(roomId, seat.id, seat.threadId);
         return cache.detail;
       };
       const shell = shells.get(seat.threadId) ?? null;
@@ -480,6 +478,15 @@ export class EngineHost {
     // watched pull request whose checks have all finished with one failed.
     await each(async (seatId, state) => this.blocked(roomId, seatId, state.load, state.subagents));
     await each(async (seatId, state) => this.checksFinished(roomId, seatId, state.current()));
+  }
+
+  /**
+   * A seat's thread with everything the host reads of it: T3's bounded read when that reaches back to the turn before
+   * the seat's standing run (reachesStanding), else the whole thread, which for a long one is tens of megabytes.
+   */
+  private async readSeat(roomId: string, seatId: string, threadId: string): Promise<T3ThreadDetail | null> {
+    const recent = await this.adapter.getThreadDetail(threadId, { bounded: true });
+    return recent?.partial && !reachesStanding(this.project(roomId), seatId, recent) ? this.adapter.getThreadDetail(threadId) : recent;
   }
 
   // ---------------- a host run: reserve, send, follow, import ----------------
@@ -539,7 +546,7 @@ export class EngineHost {
     const threadId = this.project(roomId).seats.get(seatId)!.threadId;
     if (run.phase === "prepared") {
       // Sending is recorded before the message leaves, with the exact briefing and the standing record the thread will
-      // hold. The whole thread is read: compactions and rollbacks lose standing.
+      // hold, as it is now: compactions and rollbacks lose standing.
       const detail = await load(true);
       const p = this.project(roomId);
       const briefed = await brief(this.source, this.budgetChars, { roomId, seatId, runId, envelope: run.envelope, projection: p, had: seatStanding(p, seatId, detail) });
@@ -586,20 +593,18 @@ export class EngineHost {
       await this.steerInto(roomId, seatId, runId, t3Run, load);
       return;
     }
-    const full = await load(true);
-    if (!full) return;
-    const final = finalMessage(full, t3Run.id);
+    const final = finalMessage(detail, t3Run.id);
     if (final.streaming) return; // T3 is still writing the last message: import it whole on the next tick.
     await this.sendInterrupts(roomId, runId, threadId, t3Run);
-    this.confirmSteers(roomId, runId, t3Run.id, full);
+    this.confirmSteers(roomId, runId, t3Run.id, detail);
     const end = runEnd(t3Run);
     this.finish(roomId, runId, {
       outcome: end === "completed" ? "completed" : end === "interrupted" && this.interruptedByCancel(roomId, runId) ? "stopped" : "failed",
       text: final.message?.text.trim() ?? "",
-      error: runError(full, t3Run),
-      status: memberStatus(full, t3Run.id),
+      error: runError(detail, t3Run),
+      status: memberStatus(detail, t3Run.id),
       evidence: `t3run:${t3Run.id} ${t3Run.status}`,
-      limit: runLimit(full, t3Run),
+      limit: runLimit(detail, t3Run),
     });
   }
 
@@ -1511,7 +1516,8 @@ export class EngineHost {
     if (run && owner && stopped) {
       // The cancel is recorded; sending the interrupt is best effort here, and the tick sends it otherwise.
       try {
-        const detail = await this.adapter.getThreadDetail(owner.threadId);
+        // Only a run T3 still has going is interrupted, and a bounded read carries each with its messages.
+        const detail = await this.adapter.getThreadDetail(owner.threadId, { bounded: true });
         const t3Run = detail ? runForMessage(detail, run.dispatchMessageId) : null;
         if (t3Run) await this.sendInterrupts(roomId, run.id, owner.threadId, t3Run);
       } catch (error) {

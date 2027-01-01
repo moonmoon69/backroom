@@ -386,7 +386,7 @@ export class EngineSeats {
       // Making the fresh thread took a while: read the old one again, so a turn T3 started there meanwhile ends first.
       const threadId = this.repos.getBinding(record.seatId)!.threadId;
       const again = await this.deps.adapter.getThreadShell(threadId);
-      if (!again || !(await this.quiet(roomId, record, again, () => this.deps.adapter.getThreadDetail(threadId)))) return;
+      if (!again || !(await this.quiet(roomId, record, again, () => this.deps.adapter.getThreadDetail(threadId, { bounded: true })))) return;
     } else if (!(await this.quiet(roomId, record, shell, detail))) return;
     this.handOver(roomId, record);
   }

@@ -16,7 +16,8 @@
  *         the last event's sequence (one numbering).
  *      b. The reads: the adapter holds the threads as the engine host does, and plays the host's tick (every 1.5 s,
  *         each seat whose thread has a run going or whose shell changed: its bounded read, and its whole history when
- *         the window is partial) and a page with the room open (the desk: every member's bounded read, on each thread
+ *         the window is partial: the most the host reads, as it does while the window does not reach back to the turn
+ *         before the seat's standing run) and a page with the room open (the desk: every member's bounded read, on each thread
  *         event and every 60 s; before, every 2.5 s while a member worked, else 10 s). It counts the reads T3 served
  *         against the reads the same callers made before (one per call), per minute.
  *
@@ -326,7 +327,7 @@ async function threadReads(seated: string[]): Promise<void> {
       const shells = new Map((await adapter.listThreads()).map((shell) => [shell.id, shell]));
       const working = seated.filter((id) => shells.get(id)?.activeRunId);
       running += working.length;
-      // The host's tick: a seat with a run going, or whose shell moved, is read; its whole history when the window is partial.
+      // The host's tick: a seat with a run going, or whose shell moved, is read; its whole history when the window is partial (at most).
       for (const id of seated) {
         const shell = shells.get(id);
         if (!shell) continue;
