@@ -46,111 +46,62 @@ export type Anchor =
 
 interface RunTimes { requestedAt: string | null; startedAt: string | null; completedAt: string | null }
 
-/**
- * Reads of one kind for times, whoever asks: at most `width` at T3, a thread queued once and never read twice at a time.
- * Seated threads go first, then the others, then those whose latest read failed, each in the order asked.
- */
-class ReadQueue {
-  private readonly waiting = new Map<string, { needed: Array<() => boolean>; result: PromiseWithResolvers<T3ThreadDetail | null | undefined> }>();
-  private readonly reading = new Set<string>();
-  /** Per thread: how many of its reads in a row have failed. */
-  readonly failures = new Map<string, number>();
-  private readonly width: number;
-  private readonly read: (threadId: string) => Promise<T3ThreadDetail | null>;
-  private readonly seated: (threadId: string) => boolean;
+/** A read of one thread for times: the anchors wanted from it, by key, and the rooms whose pages were answered without them. */
+interface Job { wanted: Map<string, Anchor>; rooms: Set<string> }
 
-  constructor(width: number, seated: (threadId: string) => boolean, read: (threadId: string) => Promise<T3ThreadDetail | null>) {
-    this.width = width;
-    this.seated = seated;
-    this.read = read;
-  }
-
-  /** The thread's next read; undefined when nobody `needed` it any more by its turn, and it was not made. */
-  ask(threadId: string, needed: () => boolean): Promise<T3ThreadDetail | null | undefined> {
-    const queued = this.waiting.get(threadId) ?? { needed: [], result: Promise.withResolvers<T3ThreadDetail | null | undefined>() };
-    queued.needed.push(needed);
-    this.waiting.set(threadId, queued);
-    // Once the caller has asked for all it wants: the order holds from the first read.
-    queueMicrotask(() => this.next());
-    return queued.result.promise;
-  }
-
-  private next(): void {
-    while (this.reading.size < this.width && this.waiting.size > 0) {
-      const rank = (threadId: string) => (this.failures.has(threadId) ? 2 : this.seated(threadId) ? 0 : 1);
-      const threadId = [...this.waiting.keys()].filter((id) => !this.reading.has(id)).sort((a, b) => rank(a) - rank(b))[0];
-      if (threadId === undefined) return;
-      const { needed, result } = this.waiting.get(threadId)!;
-      this.waiting.delete(threadId);
-      if (!needed.some((still) => still())) {
-        result.resolve(undefined);
-        continue;
-      }
-      this.reading.add(threadId);
-      void this.read(threadId).then(
-        (detail) => {
-          this.failures.delete(threadId);
-          result.resolve(detail);
-        },
-        (error: unknown) => {
-          this.failures.set(threadId, (this.failures.get(threadId) ?? 0) + 1);
-          result.reject(error);
-        },
-      ).finally(() => {
-        this.reading.delete(threadId);
-        this.next();
-      });
-    }
-  }
+/** One kind of read for times: at most `width` at T3, and per thread one job waiting and one read at a time. */
+interface Lane {
+  bounded: boolean;
+  width: number;
+  waiting: Map<string, Job>;
+  reading: Set<string>;
+  /** Threads whose latest read failed: how often in a row, and until when they are not read. It starts at `retryMs` and doubles up to `retryMaxMs`. */
+  failed: Map<string, { times: number; until: number }>;
+  retryMs: number;
+  retryMaxMs: number;
 }
-
-/** A look for some of a thread's anchors going on: `done` says whether T3 answered; `found` is told each time it brings one. */
-interface Look { done: Promise<boolean>; found: Set<() => void> }
-
-const WHOLE_RETRY_MAX_MS = 5 * 60_000;
 
 /**
  * T3's times for the anchors the journal names, remembered: a message's or a finished run's times never change. An
- * anchor not known yet is looked for in its thread's bounded read, and in the whole thread only when T3 cut that read
- * short and it does not list the anchor. A long thread's whole read costs T3 seconds and tens of megabytes, and after a
- * restart every time is unknown, so one whole read is at T3 at a time, and four bounded ones. An anchor a look left
- * unknown (T3 down, a queued run's start) is looked for again at most once per `rereadMs`, and a thread whose whole read
- * failed is read whole again after `wholeRetryMs`, doubling up to five minutes; a new anchor is looked for at once.
+ * anchor not known yet is looked for in its thread's bounded read, and in the whole thread when that read does not list
+ * it: only a whole read is evidence that a run or message is gone. A long thread's whole read costs T3 seconds and tens
+ * of megabytes, and after a restart every time is unknown, so one whole read is at T3 at a time, and four bounded ones:
+ * seated threads first, then the others, then those whose latest read failed. An anchor left unknown (T3 down, a queued
+ * run's start) is looked for again at most once per `rereadMs`, and a thread whose whole read failed is not read whole
+ * for `wholeRetryMs`, doubling up to five minutes.
  */
 export class T3Times {
   private readonly threads = new Map<string, { runs: Map<string, RunTimes>; messages: Map<string, string> }>();
-  /** When an anchor (with its field) a look left unknown may be looked for again. */
+  /** When an anchor (by key) that was left unknown may be looked for again. */
   private readonly retryAt = new Map<string, number>();
-  /** When a thread whose whole read failed may be read whole again. */
-  private readonly wholeAt = new Map<string, number>();
-  /** Runs and messages a complete read of their thread did not have (rolled back, deleted): not asked for again. */
+  /** Runs and messages a whole read of their thread did not have (rolled back, deleted): not asked for again. */
   private readonly absent = new Set<string>();
-  /** The look each anchor (with its field) is part of now. */
-  private readonly looks = new Map<string, Look>();
-  private readonly bounded: ReadQueue;
-  private readonly whole: ReadQueue;
-  private readonly seated: () => ReadonlySet<string>;
-  /** The seated threads as the latest look was asked for. */
+  /** The job each anchor being looked for (by key) is in. */
+  private readonly jobs = new Map<string, Job>();
+  private readonly bounded: Lane;
+  private readonly whole: Lane;
+  /** The pages waiting for times now, each for `waitMs` at most: told of every job's end. */
+  private readonly pages = new Set<(threadId: string, answered: boolean) => void>();
+  /** The seated threads as times were last asked for. */
   private seatedNow: ReadonlySet<string> = new Set();
+  private readonly adapter: Pick<T3Adapter, "getThreadDetail">;
+  private readonly seated: () => ReadonlySet<string>;
+  private readonly late: (roomId: string) => void;
   private readonly now: () => number;
   private readonly rereadMs: number;
-  private readonly wholeRetryMs: number;
   private readonly waitMs: number;
 
-  /** `seated`: the threads seats are on now, read before the others. */
-  constructor(adapter: Pick<T3Adapter, "getThreadDetail">, options: { seated?: () => ReadonlySet<string>; now?: () => number; rereadMs?: number; wholeRetryMs?: number; waitMs?: number } = {}) {
-    const read = (bounded: boolean) => async (threadId: string) => {
-      const detail = await adapter.getThreadDetail(threadId, { bounded });
-      this.remember(threadId, detail);
-      return detail;
-    };
-    this.bounded = new ReadQueue(4, (threadId) => this.seatedNow.has(threadId), read(true));
-    this.whole = new ReadQueue(1, (threadId) => this.seatedNow.has(threadId), read(false));
+  /** `seated`: the threads seats are on now. `late`: T3 brought times a page of the room was answered without. */
+  constructor(adapter: Pick<T3Adapter, "getThreadDetail">, options: { seated?: () => ReadonlySet<string>; late?: (roomId: string) => void; now?: () => number; rereadMs?: number; wholeRetryMs?: number; waitMs?: number } = {}) {
+    this.adapter = adapter;
     this.seated = options.seated ?? (() => new Set());
+    this.late = options.late ?? (() => undefined);
     this.now = options.now ?? Date.now;
     this.rereadMs = options.rereadMs ?? 2000;
-    this.wholeRetryMs = options.wholeRetryMs ?? 30_000;
     this.waitMs = options.waitMs ?? 250;
+    const lane = (bounded: boolean, width: number, retryMs: number, retryMaxMs: number): Lane => ({ bounded, width, retryMs, retryMaxMs, waiting: new Map(), reading: new Set(), failed: new Map() });
+    this.bounded = lane(true, 4, this.rereadMs, this.rereadMs);
+    this.whole = lane(false, 1, options.wholeRetryMs ?? 30_000, 5 * 60_000);
   }
 
   time(a: Anchor): string | null {
@@ -161,76 +112,109 @@ export class T3Times {
 
   /**
    * Look for the anchors not known yet (a known run whose time is still null, such as a queued run's start, is looked
-   * for again), for at most `waitMs`: the looks go on behind the answer, and `late` is called each time one then brings
-   * a time. False when T3 failed to answer one of them by then.
+   * for again), for at most `waitMs`: the reads go on behind the answer, and the room is told of what they bring
+   * (`late`). False when T3 failed to answer one of them by then.
    */
-  async fill(anchors: Iterable<Anchor>, late: () => void = () => undefined): Promise<boolean> {
-    const looks = new Set<Look>();
-    const due = new Map<string, Anchor[]>();
+  async fill(anchors: Iterable<Anchor>, roomId: string | null = null): Promise<boolean> {
+    const wanted = new Map<string, Anchor>();
     for (const a of anchors) {
       if (this.time(a) !== null || this.absent.has(keyOf(a))) continue;
-      const look = this.looks.get(fieldKey(a));
-      if (look) looks.add(look);
-      else if (this.now() >= (this.retryAt.get(fieldKey(a)) ?? -Infinity)) (due.get(a.threadId) ?? due.set(a.threadId, []).get(a.threadId)!).push(a);
+      const key = fieldKey(a);
+      if (!this.jobs.has(key)) {
+        if (this.now() < (this.retryAt.get(key) ?? -Infinity)) continue;
+        this.want(this.bounded, key, a);
+      }
+      wanted.set(key, a);
     }
-    if (due.size > 0) this.seatedNow = this.seated();
-    for (const [threadId, wanted] of due) looks.add(this.look(threadId, wanted));
-    if (looks.size === 0) return true;
+    if (wanted.size === 0) return true;
+    this.seatedNow = this.seated();
+    // Once every page asking now has asked: the order holds from the first read.
+    queueMicrotask(() => this.next(this.bounded));
+    const threads = new Set([...wanted.values()].map((a) => a.threadId));
+    const open = () => [...wanted].filter(([key, a]) => this.time(a) === null && this.jobs.has(key));
     let reachable = true;
-    let answered = false;
-    const done = [...looks].map((look) => {
-      look.found.add(() => {
-        if (answered) late();
-      });
-      return look.done.then((read) => {
-        if (!read) reachable = false;
-      });
+    await new Promise<void>((resolve) => {
+      const go = () => {
+        clearTimeout(timer);
+        this.pages.delete(ended);
+        resolve();
+      };
+      const ended = (threadId: string, answered: boolean) => {
+        if (!threads.has(threadId)) return;
+        if (!answered) reachable = false;
+        if (open().length === 0) go();
+      };
+      const timer = setTimeout(go, this.waitMs);
+      this.pages.add(ended);
     });
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([Promise.all(done), new Promise((resolve) => (timer = setTimeout(resolve, this.waitMs)))]);
-    clearTimeout(timer);
-    answered = true;
+    if (roomId !== null) for (const [key] of open()) this.jobs.get(key)!.rooms.add(roomId);
     return reachable;
   }
 
-  private look(threadId: string, wanted: readonly Anchor[]): Look {
-    const found = new Set<() => void>();
-    const unknown = () => wanted.filter((a) => this.time(a) === null);
-    /** The anchors the latest read did not list: a read T3 cut short is no evidence that they are gone. */
-    let unlisted: Anchor[] = [];
-    const read = async (queue: ReadQueue) => {
-      const before = unknown().length;
-      const detail = await queue.ask(threadId, () => unknown().length > 0);
-      if (unknown().length < before) for (const tell of found) tell();
-      const listed = new Set([...(detail?.runs ?? []), ...(detail?.messages ?? [])].map((x) => x.id));
-      unlisted = unknown().filter((a) => !listed.has("message" in a ? a.message : a.run));
-      if (!detail?.partial) for (const a of unlisted.splice(0)) this.absent.add(keyOf(a));
-    };
-    const search = async () => {
-      try {
-        await read(this.bounded);
-        if (unlisted.length > 0 && this.now() >= (this.wholeAt.get(threadId) ?? -Infinity)) {
-          await read(this.whole).catch((error: unknown) => {
-            this.wholeAt.set(threadId, this.now() + Math.min(WHOLE_RETRY_MAX_MS, this.wholeRetryMs * 2 ** ((this.whole.failures.get(threadId) ?? 1) - 1)));
-            throw error;
-          });
-        }
-        return true;
-      } catch {
-        return false;
-      } finally {
-        for (const a of wanted) this.looks.delete(fieldKey(a));
-        for (const a of unknown()) this.retryAt.set(fieldKey(a), Math.max(this.now() + this.rereadMs, unlisted.includes(a) ? (this.wholeAt.get(threadId) ?? 0) : 0));
-      }
-    };
-    const look = { done: search(), found };
-    for (const a of wanted) this.looks.set(fieldKey(a), look);
-    return look;
+  /** Put an anchor in the lane's waiting job for its thread. */
+  private want(lane: Lane, key: string, a: Anchor): Job {
+    const job = lane.waiting.get(a.threadId) ?? { wanted: new Map<string, Anchor>(), rooms: new Set<string>() };
+    lane.waiting.set(a.threadId, job);
+    job.wanted.set(key, a);
+    this.jobs.set(key, job);
+    return job;
   }
 
+  private next(lane: Lane): void {
+    while (lane.reading.size < lane.width) {
+      const rank = (threadId: string) => (lane.failed.has(threadId) ? 2 : this.seatedNow.has(threadId) ? 0 : 1);
+      const threadId = [...lane.waiting.keys()].filter((id) => !lane.reading.has(id)).sort((a, b) => rank(a) - rank(b))[0];
+      if (threadId === undefined) return;
+      const job = lane.waiting.get(threadId)!;
+      lane.waiting.delete(threadId);
+      // Decided now, not when it was asked for: a read of the thread since may have failed, or brought every time.
+      const held = this.now() < (lane.failed.get(threadId)?.until ?? -Infinity);
+      if (held || [...job.wanted.values()].every((a) => this.time(a) !== null)) this.end(lane, threadId, job, null);
+      else void this.read(lane, threadId, job);
+    }
+  }
+
+  private async read(lane: Lane, threadId: string, job: Job): Promise<void> {
+    lane.reading.add(threadId);
+    let listed: Set<string> | null = null;
+    try {
+      const detail = await this.adapter.getThreadDetail(threadId, { bounded: lane.bounded });
+      lane.failed.delete(threadId);
+      this.remember(threadId, detail);
+      listed = new Set([...(detail?.runs ?? []), ...(detail?.messages ?? [])].map((x) => x.id));
+    } catch {
+      const times = (lane.failed.get(threadId)?.times ?? 0) + 1;
+      lane.failed.set(threadId, { times, until: this.now() + Math.min(lane.retryMaxMs, lane.retryMs * 2 ** (times - 1)) });
+    }
+    lane.reading.delete(threadId);
+    this.end(lane, threadId, job, listed, listed !== null);
+    this.next(lane);
+  }
+
+  /** A job is over: what it leaves unknown goes to the whole read, is gone, or waits. `listed`: the runs and messages its read had, null without one. */
+  private end(lane: Lane, threadId: string, job: Job, listed: ReadonlySet<string> | null, answered = true): void {
+    for (const [key, a] of job.wanted) {
+      this.jobs.delete(key);
+      if (this.time(a) !== null) continue;
+      if (listed === null || listed.has("message" in a ? a.message : a.run)) this.retryAt.set(key, Math.max(this.now() + this.rereadMs, lane.failed.get(threadId)?.until ?? 0));
+      else if (!lane.bounded) this.absent.add(keyOf(a));
+      else {
+        const whole = this.want(this.whole, key, a);
+        for (const roomId of job.rooms) whole.rooms.add(roomId);
+      }
+    }
+    if ([...job.wanted.values()].some((a) => this.time(a) !== null)) for (const roomId of job.rooms) this.late(roomId);
+    for (const ended of [...this.pages]) ended(threadId, answered);
+    if (lane.bounded) this.next(this.whole);
+  }
+
+  /** Keep the read's times; one it does not give yet never takes the place of one known: a slow read can be the older. */
   private remember(threadId: string, detail: T3ThreadDetail | null): void {
     const known = this.threads.get(threadId) ?? { runs: new Map<string, RunTimes>(), messages: new Map<string, string>() };
-    for (const run of detail?.runs ?? []) known.runs.set(run.id, { requestedAt: run.requestedAt, startedAt: run.startedAt, completedAt: run.completedAt });
+    for (const run of detail?.runs ?? []) {
+      const before = known.runs.get(run.id);
+      known.runs.set(run.id, { requestedAt: run.requestedAt ?? before?.requestedAt ?? null, startedAt: run.startedAt ?? before?.startedAt ?? null, completedAt: run.completedAt ?? before?.completedAt ?? null });
+    }
     for (const message of detail?.messages ?? []) known.messages.set(message.id, message.createdAt);
     this.threads.set(threadId, known);
   }
@@ -901,14 +885,13 @@ export function startedByHost(p: Projection, seatId: string, t3RunId: string, de
 export function mountEngineView(app: Hono, stack: AppStack, costs: ThreadCosts, options: EngineViewOptions = {}): void {
   const engine: Reader = stack.engine;
   const { repos, adapter } = stack;
-  const times = new T3Times(adapter, { seated: () => new Set(repos.listActiveBindings().map((binding) => binding.threadId)) });
   /**
    * T3 brought times a page of the room was answered without: the room is announced, so open pages read it again. A
    * second later, for what else comes by then, and at most every ten: after a restart they come for minutes.
    */
   const owed = new Set<string>();
   const announcedAt = new Map<string, number>();
-  const late = (roomId: string) => () => {
+  const late = (roomId: string): void => {
     if (owed.has(roomId)) return;
     owed.add(roomId);
     setTimeout(() => {
@@ -917,6 +900,7 @@ export function mountEngineView(app: Hono, stack: AppStack, costs: ThreadCosts, 
       stack.hub.notify(roomId);
     }, Math.max(1000, (announcedAt.get(roomId) ?? 0) + 10_000 - Date.now())).unref();
   };
+  const times = new T3Times(adapter, { late, seated: () => new Set(repos.listActiveBindings().map((binding) => binding.threadId)) });
   const pollMs = options.pollMs ?? 1000;
   const shellsMs = options.shellsMs ?? 1000;
   let shellsMemo: { at: number; value: Promise<Map<string, T3ThreadShell> | null> } | null = null;
@@ -964,7 +948,7 @@ export function mountEngineView(app: Hono, stack: AppStack, costs: ThreadCosts, 
   const read = async (roomId: string): Promise<{ p: Projection; view: JournalView; reachable: boolean }> => {
     const p = engine.view(roomId);
     const anchors = anchorsOf(p);
-    const reachable = await times.fill(anchors.values(), late(roomId));
+    const reachable = await times.fill(anchors.values(), roomId);
     const time = (a: Anchor) => times.time(a);
     const view = journalView({ p, meta: metaOf(roomId), times: timesOf(p, anchors, time), t3: time, marks: noticeMarks(repos, roomId), attachments: (messageId) => messageAttachmentIds(repos, roomId, messageId) });
     return { p, view, reachable };
@@ -1094,7 +1078,7 @@ export function mountEngineView(app: Hono, stack: AppStack, costs: ThreadCosts, 
     const roomId = c.req.param("roomId");
     requireRoom(roomId);
     const p = engine.view(roomId);
-    await times.fill(replyAnchors(p), late(roomId));
+    await times.fill(replyAnchors(p), roomId);
     return c.json(roomCosts({ costs, repos, roomId, p, time: (a) => times.time(a) }));
   });
 

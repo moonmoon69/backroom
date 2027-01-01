@@ -347,9 +347,10 @@ test("T3 not answering leaves times null and is read again later, never guessed"
   const gone = { threadId: room.threadOf("W"), run: "run-T3-lost", field: "completedAt" as const };
   clock = 5000;
   await t3.fill([gone]);
+  const looked = reads;
   clock = 10_000;
   await t3.fill([gone]);
-  assert.equal(reads, 3, "one read finds it absent; it is not asked for again");
+  assert.equal(reads, looked, "the whole thread does not have it; it is not asked for again");
   assert.equal(t3.time(gone), null);
 });
 
@@ -375,30 +376,41 @@ test("a run that ends right after its thread was read gets its end time on the n
   assert.equal(final.at, room.fake.thread(room.threadOf("W")).runs[0]!.completedAt);
 });
 
-test("a partial T3 read is not evidence that a message is gone: a later complete read gives its time", async () => {
+test("a message a bounded read does not list is found in the whole thread, though T3 does not call that read partial", async () => {
   room = await Room.create();
   room.user("W", "Hello.");
   await room.tick();
   const typed = room.fake.sendUserMessage(room.threadOf("W"), "typed in T3 mid-turn");
   room.complete("W", "Hi.");
   await room.tick(2);
-  const p = room.p;
-  const anchor = [...anchorsOf(p).values()].find((a) => "message" in a && a.message === typed)!;
-  assert.ok(anchor, "the typed message is anchored");
-  let partial = true;
-  let clock = 0;
-  const windowed = { getThreadDetail: async (id: string) => {
+  const anchor = [...anchorsOf(room.p).values()].find((a) => "message" in a && a.message === typed)!;
+  const t3 = new T3Times({ getThreadDetail: async (id, options = {}) => {
     const detail = (await room.fake.getThreadDetail(id))!;
-    // A window of the latest history: every run, but the typed message is outside it.
-    return partial ? { ...detail, partial: true, messages: detail.messages.filter((m) => m.id !== typed) } : detail;
-  } };
-  const t3 = new T3Times(windowed, { now: () => clock, rereadMs: 2000 });
-  await t3.fill(anchorsOf(p).values());
-  assert.equal(t3.time(anchor), null, "not in the window");
-  partial = false;
-  clock = 5000;
-  await t3.fill(anchorsOf(p).values());
-  assert.equal(t3.time(anchor), room.fake.thread(room.threadOf("W")).messages.find((m) => m.id === typed)!.createdAt, "read again, and found");
+    return options.bounded ? { ...detail, messages: detail.messages.filter((m) => m.id !== typed) } : detail;
+  } });
+  await t3.fill([anchor]);
+  assert.equal(t3.time(anchor), room.fake.thread(room.threadOf("W")).messages.find((m) => m.id === typed)!.createdAt);
+});
+
+test("a time once known stays, though an older and slower read answers after it", async () => {
+  const { ends } = await longThreads(["W"], 3, 4);
+  room.user("W", "One more.");
+  await room.tick();
+  const latest = ends("W").at(-1)!;
+  // The whole read sees the turn still running, and answers only after the turn has ended.
+  const before = (await room.fake.getThreadDetail(latest.threadId))!;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const t3 = new T3Times({ getThreadDetail: async (id, options = {}) => (options.bounded ? room.fake.getThreadDetail(id, options) : held.then(() => before)) }, { waitMs: 20 });
+  await t3.fill([ends("W")[0]!]);
+  room.complete("W", "Done.");
+  await t3.fill([latest]);
+  const ended = room.fake.runsOf(latest.threadId).at(-1)!.completedAt;
+  assert.equal(t3.time(latest), ended);
+  release();
+  await t3.fill([ends("W")[0]!]);
+  assert.notEqual(t3.time(ends("W")[0]!), null, "the slow read is in");
+  assert.equal(t3.time(latest), ended);
 });
 
 /** A room whose `seats` each answered `turns` requests, its T3 then giving a bounded read as the last `size` items; reads are counted from here. */
@@ -463,10 +475,10 @@ test("after a restart the times of many long threads come four bounded reads and
   const { ends } = await longThreads(seats, 3, 4);
   const thread = (seat: string) => room.threadOf(seat);
   const t3 = heldT3(room.fake);
-  const times = new T3Times(t3, { waitMs: 1, seated: () => new Set(["W", "V", "U"].map(thread)) });
+  const late: string[] = [];
+  const times = new T3Times(t3, { waitMs: 1, seated: () => new Set(["W", "V", "U"].map(thread)), late: (roomId) => late.push(roomId) });
   const all = seats.flatMap(ends);
-  let late = 0;
-  for (let i = 0; i < 3; i += 1) await times.fill(all, () => (late += 1));
+  for (let i = 0; i < 20; i += 1) await times.fill(all, "room");
   assert.deepEqual(t3.bounded.asked, ["W", "V", "U", "R1"].map(thread), "a handful, and once each");
   t3.freeBounded();
   for (let i = 0; i < seats.length; i += 1) {
@@ -478,7 +490,7 @@ test("after a restart the times of many long threads come four bounded reads and
   assert.deepEqual(t3.whole.asked, ["W", "V", "U", "R1", "R2", "R3"].map(thread), "each thread once, the seated ones first");
   assert.equal(t3.bounded.asked.length, seats.length);
   assert.deepEqual([t3.bounded.most, t3.whole.most], [4, 1]);
-  assert.ok(late >= seats.length, "told as they come");
+  assert.equal(late.length, 2 * seats.length, "the room is told once for each read that brought times, not for each page that asked");
   assert.ok(all.every((a) => times.time(a) !== null));
 });
 
@@ -526,6 +538,24 @@ test("a whole read that fails goes behind the others, and is not made again unti
   assert.equal(asked(), "W V U W W");
   await t3.next("whole");
   assert.ok([w, v, u].every((a) => times.time(a) !== null));
+});
+
+test("a whole read asked for while one of the same thread is under way does not start when that one fails", async () => {
+  const { ends } = await longThreads(["W", "V"], 4, 4);
+  let clock = 0;
+  const t3 = heldT3(room.fake);
+  t3.freeBounded();
+  const times = new T3Times(t3, { now: () => clock, waitMs: 20, wholeRetryMs: 30_000 });
+  await times.fill([ends("W")[0]!]);
+  await times.fill([ends("W")[1]!, ends("V")[0]!]);
+  await t3.next("whole", new Error("T3 did not answer within 30s"));
+  await t3.next("whole");
+  assert.deepEqual(t3.whole.asked, ["W", "V"].map((seat) => room.threadOf(seat)));
+  clock = 31_000;
+  await times.fill([ends("W")[0]!, ends("W")[1]!]);
+  await t3.next("whole");
+  assert.ok(ends("W").slice(0, 2).every((a) => times.time(a) !== null), "read once its wait is over");
+  assert.equal(t3.whole.asked.length, 3, "one read for both");
 });
 
 // ---------------- spend: once per T3 run ----------------
