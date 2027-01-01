@@ -71,6 +71,8 @@ interface Lane {
  * for `wholeRetryMs`, doubling up to five minutes.
  */
 export class T3Times {
+  /** Moves on with each read that brought a time: what was built from the times before it is out of date. */
+  version = 0;
   private readonly threads = new Map<string, { runs: Map<string, RunTimes>; messages: Map<string, string> }>();
   /** When an anchor (by key) that was left unknown may be looked for again. */
   private readonly retryAt = new Map<string, number>();
@@ -213,9 +215,14 @@ export class T3Times {
     const known = this.threads.get(threadId) ?? { runs: new Map<string, RunTimes>(), messages: new Map<string, string>() };
     for (const run of detail?.runs ?? []) {
       const before = known.runs.get(run.id);
-      known.runs.set(run.id, { requestedAt: run.requestedAt ?? before?.requestedAt ?? null, startedAt: run.startedAt ?? before?.startedAt ?? null, completedAt: run.completedAt ?? before?.completedAt ?? null });
+      const now = { requestedAt: run.requestedAt ?? before?.requestedAt ?? null, startedAt: run.startedAt ?? before?.startedAt ?? null, completedAt: run.completedAt ?? before?.completedAt ?? null };
+      if (now.requestedAt !== before?.requestedAt || now.startedAt !== before?.startedAt || now.completedAt !== before?.completedAt) this.version += 1;
+      known.runs.set(run.id, now);
     }
-    for (const message of detail?.messages ?? []) known.messages.set(message.id, message.createdAt);
+    for (const message of detail?.messages ?? []) {
+      if (known.messages.get(message.id) !== message.createdAt) this.version += 1;
+      known.messages.set(message.id, message.createdAt);
+    }
     this.threads.set(threadId, known);
   }
 }
@@ -241,21 +248,30 @@ export function t3RunIds(p: Projection): Map<string, string> {
 }
 
 /** `t3run:<thread>:<run>` (a turn's note, a continuation's output) and its `:<activity>` siblings: the thread, the run, and whether it is the run's own key. */
-function t3RunKey(id: string, threads: readonly string[]): { threadId: string; runId: string; own: boolean } | null {
-  for (const threadId of threads) {
-    const prefix = `t3run:${threadId}:`;
-    if (!id.startsWith(prefix)) continue;
-    const rest = id.slice(prefix.length);
-    // A settle of several background activities keys the earlier outputs `<run key>:bg:<host run>` (host.ts).
-    const cut = rest.lastIndexOf(":bg:");
-    return cut > 0 ? { threadId, runId: rest.slice(0, cut), own: false } : { threadId, runId: rest, own: true };
-  }
-  return null;
+function t3RunKey(id: string, threads: ReadonlySet<string>): { threadId: string; runId: string; own: boolean } | null {
+  const threadId = id.startsWith("t3run:") ? threadIn(id, threads) : undefined;
+  if (threadId === undefined) return null;
+  const rest = id.slice(`t3run:${threadId}:`.length);
+  // A settle of several background activities keys the earlier outputs `<run key>:bg:<host run>` (host.ts).
+  const cut = rest.lastIndexOf(":bg:");
+  return cut > 0 ? { threadId, runId: rest.slice(0, cut), own: false } : { threadId, runId: rest, own: true };
 }
+
+/** The seats' thread a `t3run:<thread>:…` or `t3msg:<thread>:…` ID names: the longest that fits, as IDs can hold colons. */
+function threadIn(id: string, threads: ReadonlySet<string>): string | undefined {
+  const start = id.indexOf(":") + 1;
+  for (let end = id.lastIndexOf(":"); end > start; end = id.lastIndexOf(":", end - 1)) {
+    const threadId = id.slice(start, end);
+    if (threads.has(threadId)) return threadId;
+  }
+  return undefined;
+}
+
+const threadsOf = (p: Projection): ReadonlySet<string> => new Set([...p.seats.values()].map((s) => s.threadId));
 
 /** The EngineTime rule (src/domain/engineView.ts): each event's T3 anchor, by the command it came from. */
 export const anchorsOf = oncePerSnapshot((p): ReadonlyMap<number, Anchor> => {
-  const threads = [...new Set([...p.seats.values()].map((s) => s.threadId))].sort((a, b) => b.length - a.length);
+  const threads = threadsOf(p);
   const t3 = t3RunIds(p);
   const hostRun = (runId: string, field: "requestedAt" | "startedAt" | "completedAt"): Anchor | null => {
     const run = p.runs.get(runId);
@@ -268,7 +284,7 @@ export const anchorsOf = oncePerSnapshot((p): ReadonlyMap<number, Anchor> => {
     const { actor, id } = commandOf(event);
     let anchor: Anchor | null = null;
     if (id.startsWith("t3msg:")) {
-      const threadId = threads.find((t) => id.startsWith(`t3msg:${t}:`));
+      const threadId = threadIn(id, threads);
       if (threadId) anchor = { threadId, message: id.slice(`t3msg:${threadId}:`.length) };
     } else if (id.startsWith("t3run:")) {
       const key = t3RunKey(id, threads);
@@ -324,7 +340,7 @@ export function postKind(event: RoomEvent): EnginePostKind | null {
  * `t3run:` key). One post per T3 run: the first wins.
  */
 export const turnPosts = oncePerSnapshot((p): ReadonlyMap<string, { threadId: string; t3RunId: string | null }> => {
-  const threads = [...new Set([...p.seats.values()].map((s) => s.threadId))].sort((a, b) => b.length - a.length);
+  const threads = threadsOf(p);
   const t3 = t3RunIds(p);
   const out = new Map<string, { threadId: string; t3RunId: string | null }>();
   const seen = new Set<string>();
@@ -395,7 +411,7 @@ export function journalView(input: ViewInput): JournalView {
     const seq = eventId === null ? undefined : seqOf.get(eventId);
     return seq === undefined ? null : { seq, number: boardNumber(seq) };
   };
-  const threads = [...new Set([...p.seats.values()].map((s) => s.threadId))].sort((a, b) => b.length - a.length);
+  const threads = threadsOf(p);
   const t3 = t3RunIds(p);
   const retried = new Set(p.events.flatMap((e) => (e.data.kind === "retry" ? [e.data.runId] : [])));
   const activityStart = new Map(p.events.flatMap((e) => (e.data.kind === "activity.started" ? [[e.data.activity.id, e.seq] as const] : [])));
@@ -462,7 +478,7 @@ export function journalView(input: ViewInput): JournalView {
         post.about = d.requestIds.map(ref);
         const { id } = commandOf(event);
         const turn = id.startsWith("t3run:") ? t3RunKey(id, threads) : null;
-        const message = id.startsWith("t3msg:") ? threads.find((t) => id.startsWith(`t3msg:${t}:`)) : undefined;
+        const message = id.startsWith("t3msg:") ? threadIn(id, threads) : undefined;
         post.note = {
           source: turn ? "t3-turn" : message ? "t3-message" : id.startsWith("cancel-deferred:") ? "deferred-cancel" : id.startsWith(KEEP_ALIVE_REPLY) ? "keep-alive" : "post",
           room: d.milestone === ROOM_NOTE,
@@ -944,13 +960,21 @@ export function mountEngineView(app: Hono, stack: AppStack, costs: ThreadCosts, 
     const byId = new Map(participants.map((x) => [x.id, x]));
     return new Map(repos.listBindings(participants.map((x) => x.id)).map((b) => [b.id, { participantId: b.participantId, alias: byId.get(b.participantId)?.alias ?? b.participantId }]));
   };
+  /** Each room's view as last built, and what it was built from: pages ask far more often than any of that changes. */
+  const built = new Map<string, { from: readonly unknown[]; view: JournalView }>();
   /** The room's view with the T3 times known now (T3Times.fill: T3 is read only for anchors it has not given yet). */
   const read = async (roomId: string): Promise<{ p: Projection; view: JournalView; reachable: boolean }> => {
     const p = engine.view(roomId);
     const anchors = anchorsOf(p);
     const reachable = await times.fill(anchors.values(), roomId);
     const time = (a: Anchor) => times.time(a);
-    const view = journalView({ p, meta: metaOf(roomId), times: timesOf(p, anchors, time), t3: time, marks: noticeMarks(repos, roomId), attachments: (messageId) => messageAttachmentIds(repos, roomId, messageId) });
+    const meta = metaOf(roomId);
+    const marks = noticeMarks(repos, roomId);
+    const from = [p, times.version, JSON.stringify([...meta]), JSON.stringify(marks)];
+    const last = built.get(roomId);
+    if (last && from.every((part, i) => part === last.from[i])) return { p, view: last.view, reachable };
+    const view = journalView({ p, meta, times: timesOf(p, anchors, time), t3: time, marks, attachments: (messageId) => messageAttachmentIds(repos, roomId, messageId) });
+    built.set(roomId, { from, view });
     return { p, view, reachable };
   };
   const consigliereSeats = (room: Room): Set<string> | null => {
