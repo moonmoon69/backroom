@@ -37,7 +37,6 @@ function countTicks(r: Room): { runs: number } {
  * as the adapter takes it from the shell feed: the sequence at which its listed shell last changed in more than its time.
  */
 class StreamedFake extends RuntimeFake {
-  readonly reads: Array<{ threadId: string; bounded: boolean }> = [];
   private sequence = 0;
   private readonly floors = new Map<string, { key: string; sequence: number }>();
   private readonly told = new Set<(threadId: string) => void>();
@@ -48,7 +47,6 @@ class StreamedFake extends RuntimeFake {
     super();
     this.detailFeed = new ThreadFeed<T3ThreadDetail>({
       read: async (threadId) => {
-        this.reads.push({ threadId, bounded: true });
         const detail = await this.direct(threadId);
         return detail ? { ...detail, snapshotSequence: this.sequence } : null;
       },

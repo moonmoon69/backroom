@@ -41,7 +41,7 @@ export type EnginePrincipal = string;
  * `at` is that exact time, or null. `after` is a lower bound every event has once anything before it has a time: the
  * latest exact time of any earlier event (an event is appended after everything before it, and every anchor is a
  * time before its event was appended). A T3 run's ID is its host run's `providerRunId`, recorded when T3 took it.
- * T3 times not yet read (T3 unreachable) are null, never guessed.
+ * T3 times not yet read (T3 still reading them, or unreachable) are null, never guessed.
  */
 export interface EngineTime {
   at: string | null;

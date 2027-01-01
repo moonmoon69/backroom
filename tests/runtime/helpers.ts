@@ -8,12 +8,34 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeT3Adapter, type FakeRunCompletion } from "../../src/adapter/fake.ts";
-import type { SendMessageInput, T3BackgroundTask, T3Run, T3Subagent, TurnImage } from "../../src/adapter/types.ts";
+import type { SendMessageInput, T3BackgroundTask, T3Run, T3Subagent, T3ThreadDetail, TurnImage } from "../../src/adapter/types.ts";
 import type { Participant, Room as DomainRoom } from "../../src/domain/types.ts";
-import { T3CommandRejected, T3Unavailable } from "../../src/adapter/types.ts";
+import { T3CommandRejected, T3Unavailable, isRunActive } from "../../src/adapter/types.ts";
 import { EngineStore, unread } from "../../src/engine/index.ts";
 import type { ClaimOutcome, Input, Projection, RoomEvent } from "../../src/engine/index.ts";
 import { EngineHost, type BriefingSource, type EngineHostOptions, type HostStep } from "../../src/runtime/index.ts";
+
+/**
+ * A thread's detail as T3's bounded read gives it (T3ThreadDetail): its last `size` items, the runs that have one of
+ * them, the run before those (listed with no item) and every active one, and the messages among the items or of the
+ * active and latest runs; interrupts' requests and open requests' items come whatever their age.
+ */
+export function windowed(detail: T3ThreadDetail, size: number): T3ThreadDetail {
+  const open = new Set(detail.runtimeRequests.filter((r) => r.status === "pending").map((r) => r.id));
+  const from = Math.max(0, detail.turnItems.length - size);
+  const turnItems = detail.turnItems.filter((item, i) => i >= from || item.type === "run_interrupt_request" || ((item.type === "approval_request" || item.type === "user_input_request") && open.has(item.requestId)));
+  const listed = new Set(detail.turnItems.slice(from).map((item) => item.runId));
+  const before = detail.runs.filter((r) => !listed.has(r.id) && !isRunActive(r.status)).at(-1);
+  const current = new Set(detail.runs.filter((r, i) => isRunActive(r.status) || i === detail.runs.length - 1).map((r) => r.id));
+  const shown = new Set(turnItems.flatMap((item) => ("messageId" in item ? [item.messageId] : [])));
+  return {
+    ...detail,
+    partial: from > 0,
+    turnItems,
+    runs: detail.runs.filter((r) => listed.has(r.id) || current.has(r.id) || r === before),
+    messages: detail.messages.filter((m) => shown.has(m.id) || (m.runId !== null && current.has(m.runId))),
+  };
+}
 
 /** The fake T3 plus what these tests need: work left in the background at turn end, subagents, and send faults. */
 export class RuntimeFake extends FakeT3Adapter {
@@ -29,13 +51,20 @@ export class RuntimeFake extends FakeT3Adapter {
     super({ autoCompleteMs: null });
   }
 
-  override async getThreadDetail(threadId: string) {
+  /** With a size, a bounded read is a window of that many items (`windowed`); else, as the fake's own, the whole thread. */
+  window: number | null = null;
+  /** The thread reads asked for, in order. */
+  readonly reads: Array<{ threadId: string; bounded: boolean }> = [];
+
+  override async getThreadDetail(threadId: string, options: { bounded?: boolean } = {}) {
+    this.reads.push({ threadId, bounded: options.bounded === true });
     const hook = this.onDetail;
     if (hook && hook.threadId === threadId) {
       this.onDetail = null;
       await hook.run();
     }
-    return super.getThreadDetail(threadId);
+    const detail = await super.getThreadDetail(threadId);
+    return detail && options.bounded && this.window !== null ? windowed(detail, this.window) : detail;
   }
 
   /** Every send the host tried, refused or not: its command and message IDs. */

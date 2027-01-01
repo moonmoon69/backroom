@@ -542,8 +542,13 @@ export interface T3Plan {
 }
 
 /**
- * A thread as T3 projects it: the thread, its runs and their items. A bounded read carries the control-plane arrays
- * in full and only a recent window of items and messages (`partial`).
+ * A thread as T3 projects it: the thread, its runs and their items. A bounded read of a long thread is a window
+ * (`partial`): the end of the thread's items, up to about 1 MB, with the messages among them. Judge it by its items:
+ * - The oldest run with items may have only its last ones; every run after it has all of its.
+ * - Its runs are those with items in or just before the window (some listed with none) and every active or queued one; an
+ *   older T3 lists every run. A run it does not list is not gone.
+ * - From before the window it still carries the open requests with their items, interrupts' requests and the open subagents.
+ * - A message that is no item (T3's own notice to the agent) is missing unless its run is active or the latest.
  */
 export interface T3ThreadDetail {
   snapshotSequence: number;
@@ -795,9 +800,9 @@ export interface T3Adapter {
   listArchivedThreads(): Promise<T3ThreadShell[]>;
   getThreadShell(threadId: string): Promise<T3ThreadShell | null>;
   /**
-   * The thread's projection. `bounded` asks for the recent window of items and messages only (the runs, requests and
-   * provider state come in full either way); the default reads the whole history. `fresh` reads it from T3 now, never
-   * from the thread stream's latest read.
+   * The thread's projection. `bounded` asks for its recent window only (T3ThreadDetail says what that holds); the
+   * default reads the whole history, tens of megabytes and seconds for a long thread. `fresh` reads it from T3 now,
+   * never from the thread stream's latest read.
    */
   getThreadDetail(threadId: string, options?: { bounded?: boolean; fresh?: boolean }): Promise<T3ThreadDetail | null>;
   /** T3's default model for new threads in a project (project override, else the server default). */

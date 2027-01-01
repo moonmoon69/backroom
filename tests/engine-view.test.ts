@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, test, type TestContext } from "node:test";
 import { FakeT3Adapter } from "../src/adapter/fake.ts";
-import type { SendMessageInput } from "../src/adapter/types.ts";
+import type { SendMessageInput, T3Adapter } from "../src/adapter/types.ts";
 import { runReplies } from "../src/adapter/types.ts";
 import { createStack } from "../src/app/bootstrap.ts";
 import { isPost } from "../src/app/boardEngine.ts";
@@ -26,7 +26,7 @@ import type { RoomEvent } from "../src/engine/index.ts";
 import { parseExplicit } from "../src/parser/explicit.ts";
 import { T3Times, anchorsOf, journalView, memberStatus, newsOf, postKind, replyCarriers, timesOf, turnPosts } from "../src/server/engineView.ts";
 import { createHttpApp } from "../src/server/http.ts";
-import { Room } from "./runtime/helpers.ts";
+import { Room, windowed } from "./runtime/helpers.ts";
 
 // ---------------- counts from the fold, taken independently of the view ----------------
 
@@ -401,6 +401,133 @@ test("a partial T3 read is not evidence that a message is gone: a later complete
   assert.equal(t3.time(anchor), room.fake.thread(room.threadOf("W")).messages.find((m) => m.id === typed)!.createdAt, "read again, and found");
 });
 
+/** A room whose `seats` each answered `turns` requests, its T3 then giving a bounded read as the last `size` items; reads are counted from here. */
+async function longThreads(seats: string[], turns: number, size: number) {
+  room = await Room.create({ seats, orchestrator: null });
+  for (let i = 0; i < turns; i += 1) {
+    for (const seat of seats) room.user(seat, `Job ${i}.`);
+    await room.tick();
+    for (const seat of seats) room.complete(seat, `Done ${i}.`);
+    await room.tick();
+  }
+  room.fake.window = size;
+  room.fake.reads.length = 0;
+  const ends = (seat: string) => room.fake.runsOf(room.threadOf(seat)).map((run) => ({ threadId: room.threadOf(seat), run: run.id, field: "completedAt" as const }));
+  return { ends, whole: () => room.fake.reads.filter((read) => !read.bounded).length };
+}
+
+test("a long thread's latest times come from its bounded read; only an older one has the whole thread read, and none is taken for gone", async () => {
+  const { ends, whole } = await longThreads(["W"], 6, 6);
+  const t3 = new T3Times(room.fake);
+  const [oldest, latest] = [ends("W")[0]!, ends("W").at(-1)!];
+  await t3.fill([latest]);
+  assert.equal(t3.time(latest), room.fake.runsOf(room.threadOf("W")).at(-1)!.completedAt);
+  assert.equal(whole(), 0, "the bounded read had it");
+  await t3.fill([oldest]);
+  assert.equal(t3.time(oldest), room.fake.runsOf(room.threadOf("W"))[0]!.completedAt, "a run the window does not list is not gone");
+  assert.equal(whole(), 1);
+});
+
+/** A T3 whose reads are held until `next` lets the oldest of a kind go, each recorded with how many of its kind were at T3 at once. */
+function heldT3(details: Pick<T3Adapter, "getThreadDetail">) {
+  const kinds = { bounded: { asked: [] as string[], most: 0 }, whole: { asked: [] as string[], most: 0 } };
+  const held = { bounded: [] as Array<(error?: Error) => void>, whole: [] as Array<(error?: Error) => void> };
+  let free = false;
+  return {
+    ...kinds,
+    /** Bounded reads are answered at once from here on. */
+    freeBounded() {
+      free = true;
+      for (const go of held.bounded.splice(0)) go();
+    },
+    next: async (kind: "bounded" | "whole", error?: Error) => {
+      held[kind].shift()!(error);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    },
+    getThreadDetail: async (id: string, options: { bounded?: boolean } = {}) => {
+      const kind = options.bounded ? "bounded" : "whole";
+      kinds[kind].asked.push(id);
+      if (kind === "whole" || !free) {
+        await new Promise<void>((resolve, reject) => {
+          held[kind].push((error) => (error ? reject(error) : resolve()));
+          kinds[kind].most = Math.max(kinds[kind].most, held[kind].length);
+        });
+      }
+      return details.getThreadDetail(id, options);
+    },
+  };
+}
+
+test("after a restart the times of many long threads come four bounded reads and one whole read at a time, seated threads first, however often pages ask", async () => {
+  const seats = ["R1", "R2", "R3", "W", "V", "U"];
+  const { ends } = await longThreads(seats, 3, 4);
+  const thread = (seat: string) => room.threadOf(seat);
+  const t3 = heldT3(room.fake);
+  const times = new T3Times(t3, { waitMs: 1, seated: () => new Set(["W", "V", "U"].map(thread)) });
+  const all = seats.flatMap(ends);
+  let late = 0;
+  for (let i = 0; i < 3; i += 1) await times.fill(all, () => (late += 1));
+  assert.deepEqual(t3.bounded.asked, ["W", "V", "U", "R1"].map(thread), "a handful, and once each");
+  t3.freeBounded();
+  for (let i = 0; i < seats.length; i += 1) {
+    await times.fill(all);
+    assert.equal(t3.whole.asked.length, i + 1, "the next whole read starts when the one before it has ended");
+    await t3.next("whole");
+  }
+  await times.fill(all);
+  assert.deepEqual(t3.whole.asked, ["W", "V", "U", "R1", "R2", "R3"].map(thread), "each thread once, the seated ones first");
+  assert.equal(t3.bounded.asked.length, seats.length);
+  assert.deepEqual([t3.bounded.most, t3.whole.most], [4, 1]);
+  assert.ok(late >= seats.length, "told as they come");
+  assert.ok(all.every((a) => times.time(a) !== null));
+});
+
+test("a turn that just ended has its time while its thread's whole read is still queued or under way", async () => {
+  const { ends } = await longThreads(["W", "V"], 3, 4);
+  const t3 = heldT3(room.fake);
+  t3.freeBounded();
+  const times = new T3Times(t3, { waitMs: 20 });
+  await times.fill([ends("W")[0]!, ends("V")[0]!]);
+  for (const seat of ["W", "V"]) {
+    await times.fill([ends(seat).at(-1)!]);
+    assert.notEqual(times.time(ends(seat).at(-1)!), null);
+  }
+  assert.equal(t3.whole.asked.length, 1);
+});
+
+test("a whole read that fails goes behind the others, and is not made again until its wait is over, longer each time", async () => {
+  const { ends } = await longThreads(["W", "V", "U"], 4, 4);
+  let clock = 0;
+  const t3 = heldT3(room.fake);
+  t3.freeBounded();
+  const times = new T3Times(t3, { now: () => clock, waitMs: 20, wholeRetryMs: 30_000, seated: () => new Set([room.threadOf("W")]) });
+  const [w, v, u] = [ends("W")[0]!, ends("V")[0]!, ends("U")[0]!];
+  const asked = () => t3.whole.asked.map((id) => id.replace("thread:", "")).join(" ");
+  const unanswered = new Error("T3 did not answer within 30s");
+  await times.fill([v, u, w]);
+  await t3.next("whole", unanswered);
+  clock = 29_000;
+  await times.fill([v, u, w]);
+  assert.equal(asked(), "W V");
+  clock = 31_000;
+  await times.fill([v, u, w]);
+  await t3.next("whole");
+  assert.equal(asked(), "W V U", "W waits its turn behind the others, though it is seated");
+  await t3.next("whole");
+  assert.equal(asked(), "W V U W");
+  await t3.next("whole", unanswered);
+  const bounded = t3.bounded.asked.length;
+  clock = 31_000 + 59_000;
+  await times.fill([w, ends("W")[1]!]);
+  assert.equal(asked(), "W V U W", "nor does another old time of the thread's ask for it sooner");
+  assert.equal(t3.bounded.asked.length, bounded + 1, "only the time not asked for before was looked for");
+  clock = 31_000 + 61_000;
+  await times.fill([w]);
+  assert.equal(asked(), "W V U W W");
+  await t3.next("whole");
+  assert.ok([w, v, u].every((a) => times.time(a) !== null));
+});
+
 // ---------------- spend: once per T3 run ----------------
 
 test("spend is carried once per T3 run: a continuation's follow-up carries its own run's, a quiet follow-up carries none", async () => {
@@ -503,6 +630,76 @@ async function engineStack(t: TestContext, aliases = ["worker", "reviewer"], opt
   };
   return { dir, fake, stack, engine, roomId, seats, app, get, post, ask, tick, run, say };
 }
+
+test("the pages do not wait for T3's times: they are answered without, and the room is announced once T3 brings them", async (t) => {
+  let held: Promise<void> | null = null;
+  const fake = new (class extends FakeT3Adapter {
+    override async getThreadDetail(threadId: string) {
+      await held;
+      return super.getThreadDetail(threadId);
+    }
+  })({ autoCompleteMs: null });
+  const s = await engineStack(t, ["worker"], { fake });
+  s.ask("worker", "Implement slugify.");
+  await s.tick();
+  s.fake.completeRun(s.seats.worker!.threadId, { text: "Done." });
+  await s.tick();
+  let release = () => {};
+  held = new Promise((resolve) => (release = resolve));
+  const announced = new Promise<void>((resolve) => t.after(s.stack.hub.subscribe(s.roomId, resolve)));
+  const final = (snapshot: EngineRoomSnapshot) => snapshot.posts.find((post) => post.output?.source === "final")!;
+  const [snapshot, overview, rooms] = await Promise.all([s.get<EngineRoomSnapshot>(`/api/rooms/${s.roomId}`), s.get<EngineOverview>("/api/overview"), s.get<unknown[]>("/api/rooms")]);
+  assert.equal(final(snapshot).at, null, "its time is not known yet");
+  assert.match(overview.rooms[0]!.members[0]!.lastReply!.text, /Done\./);
+  assert.equal(rooms.length, 1);
+  held = null;
+  release();
+  await announced;
+  const ended = s.fake.threads.get(s.seats.worker!.threadId)!.runs[0]!.completedAt;
+  assert.equal(final(await s.get<EngineRoomSnapshot>(`/api/rooms/${s.roomId}`)).at, ended);
+});
+
+test("every page of every room shares the one whole read at a time, the spend too", async (t) => {
+  let held = false;
+  const at = { bounded: 0, whole: 0 };
+  const most = { bounded: 0, whole: 0 };
+  const whole: string[] = [];
+  const fake = new (class extends FakeT3Adapter {
+    override async getThreadDetail(threadId: string, options: { bounded?: boolean } = {}) {
+      const detail = await super.getThreadDetail(threadId);
+      if (!held) return detail;
+      const kind = options.bounded ? "bounded" : "whole";
+      if (kind === "whole") whole.push(threadId);
+      most[kind] = Math.max(most[kind], ++at[kind]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      at[kind] -= 1;
+      return detail && options.bounded ? windowed(detail, 1) : detail;
+    }
+  })({ autoCompleteMs: null });
+  const s = await engineStack(t, ["a", "b", "c", "d", "e", "f"], { fake });
+  const { roomId: other } = (await s.run({ type: "room.create", projectId: "project_demo", title: "other" })) as { roomId: string };
+  const threads = Object.values(s.seats).map((seat) => seat.threadId);
+  const others: string[] = [];
+  for (const alias of ["g", "h"]) {
+    const { participantId } = (await s.run({ type: "participant.create", roomId: other, alias, modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" }, thread: { mode: "create" } })) as { participantId: string };
+    const binding = s.stack.repos.currentBinding(participantId)!;
+    threads.push(binding.threadId);
+    others.push(binding.id);
+  }
+  for (let i = 0; i < 2; i += 1) {
+    for (const alias of Object.keys(s.seats)) s.ask(alias, `Job ${i}.`);
+    for (const seatId of others) s.engine.request(other, { actor: "$user", id: `other:${seatId}:${i}`, to: seatId, body: `Job ${i}.` });
+    await s.tick();
+    for (const threadId of threads) s.fake.completeRun(threadId, { text: "Done." });
+    await s.tick();
+  }
+  for (const threadId of threads) s.fake.startSelfRun(threadId);
+  held = true;
+  const pages = [`/api/rooms/${s.roomId}`, `/api/rooms/${other}`, `/api/rooms/${s.roomId}/costs`, `/api/rooms/${other}/costs`, `/api/rooms/${s.roomId}/board`, "/api/rooms", "/api/overview"];
+  for (let i = 0; i < 4; i += 1) await Promise.all(pages.map((page) => s.get(page)));
+  assert.equal(most.whole, 1);
+  assert.deepEqual([...whole].sort(), [...threads].sort(), "each thread read whole once");
+});
 
 test("the room snapshot: counts equal the fold's, member status from the journal and T3, nothing from the old tables", async (t) => {
   const s = await engineStack(t);
